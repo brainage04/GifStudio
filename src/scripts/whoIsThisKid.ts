@@ -567,7 +567,7 @@ const loadDefaultPicture = async () => {
     if (!response.ok) throw new Error('Default picture could not be loaded.');
     const blob = await response.blob();
     if (request === pictureRequest) {
-      setPicture(new File([blob], 'pfp.webp', { type: blob.type || 'image/webp' }), 'Using default picture.');
+      setPicture(new File([blob], 'pfp.webp', { type: blob.type || 'image/webp' }), '');
     }
   } catch (error) {
     if (request === pictureRequest) {
