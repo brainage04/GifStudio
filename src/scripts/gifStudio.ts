@@ -216,7 +216,7 @@ const setBaseFile = (file: File | null) => {
       basePreviewUrl = null;
     }
     setBasePreviewSource(defaultBasePreviewSrc);
-    setSelectedFileText(baseSelectedFile, 'Using default base GIF.');
+    setSelectedFileText(baseSelectedFile, '');
     if (overlayFile) {
       scheduleRender(0);
     }
@@ -505,7 +505,7 @@ const loadDefaultOverlayImage = async () => {
     if (!response.ok) throw new Error('Default overlay image could not be loaded.');
     const blob = await response.blob();
     if (request === overlayRequests.latest) {
-      setOverlayFile(new File([blob], 'pfp.webp', { type: blob.type || 'image/webp' }), 'Using default overlay image.');
+      setOverlayFile(new File([blob], 'pfp.webp', { type: blob.type || 'image/webp' }), '');
     }
   } catch (error) {
     if (request === overlayRequests.latest) {
