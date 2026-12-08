@@ -179,7 +179,7 @@ const setOverlayFile = (file: File | null, label?: string) => {
   overlayFile = file;
 
   if (!overlayFile) {
-    setSelectedFileText(selectedFile, 'No file selected.');
+    setSelectedFileText(selectedFile, '');
     overlayPreview.hidden = true;
     stageOverlay.hidden = true;
     setStatus('');
