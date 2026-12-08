@@ -179,10 +179,6 @@ input[type='text'][aria-invalid='true'] {
   line-height: 1.4;
 }
 
-.selected-file:empty {
-  min-height: 0;
-}
-
 .status {
   color: var(--foreground1);
 }
