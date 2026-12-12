@@ -11,6 +11,7 @@ import {
   createCaptions,
   pictureSizeLimit,
   preparePicture,
+  resolvePictureShape,
   type Picture,
   type TemplatePixels,
   type WhoIsThisKidTemplate,
@@ -148,5 +149,36 @@ describe('WhoIsThisKid compositor against who_is_this.py', () => {
     expect(problem('a$b😀')).toEqual({ kind: 'unsupported', characters: ['$', '😀'] });
     // A decomposed accent is composed first, so it draws as the script draws "É".
     expect(problem('e\u0301')).toBeNull();
+  });
+
+  it('writes byte-identical frames into an explicit target buffer and detects alpha boundaries', () => {
+    const captions = createCaptions(template, glyphs, captionWord('moid'));
+    const placement = { scale: 1.6, offsetX: 0, offsetY: 0 };
+    const target = new Uint8Array(frameBytes);
+    for (const frame of [0, 10, 25, 40]) {
+      const allocated = composeFrame(template, pixels, frame, picture, { placement, captions });
+      const returned = composeFrame(template, pixels, frame, picture, { placement, captions, target });
+      expect(returned).toBe(target);
+      expect(compare(target, allocated).maxDifference).toBe(0);
+    }
+
+    // 253/255 >= 0.99 (opaque -> circle), 252/255 < 0.99 (translucent -> alpha when > 2%).
+    const rgba = new Uint8Array(10 * 10 * 4).fill(253);
+    expect(resolvePictureShape(rgba, 10, 10, { x: 0, y: 0, width: 10, height: 10 }, 'auto')).toBe('circle');
+    rgba[3] = 252;
+    rgba[7] = 252;
+    expect(resolvePictureShape(rgba, 10, 10, { x: 0, y: 0, width: 10, height: 10 }, 'auto')).toBe('circle');
+    rgba[11] = 252;
+    expect(resolvePictureShape(rgba, 10, 10, { x: 0, y: 0, width: 10, height: 10 }, 'auto')).toBe('alpha');
+    // Out-of-bounds crop pads with transparent pixels.
+    expect(
+      resolvePictureShape(
+        new Uint8Array(10 * 10 * 4).fill(255),
+        10,
+        10,
+        { x: -1, y: 0, width: 10, height: 10 },
+        'auto',
+      ),
+    ).toBe('alpha');
   });
 });

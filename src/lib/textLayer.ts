@@ -28,7 +28,7 @@ interface Glyph {
   ends: number[];
   /** Absolute unrounded points, x and y interleaved. */
   points: number[];
-  onCurve: boolean[];
+  onCurve: Uint8Array;
   advances: number[];
   offsets: [number, number, number][][];
 }
@@ -65,7 +65,7 @@ const udiv = (a: number, reciprocal: number) => {
  * `gray_raster_render` for a non-zero-winding outline in 26.6 bitmap coordinates (y up from the
  * bottom row), into a `width` x `rows` bitmap.
  */
-const rasterize = (points: number[], onCurve: boolean[], ends: number[], width: number, rows: number) => {
+const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width: number, rows: number) => {
   // One cell per pixel plus one for everything clipped on the left (FreeType's `min_ex - 1`).
   const stride = width + 1;
   const cover = new Float64Array(rows * stride);
@@ -373,7 +373,7 @@ const coefficients = (inSize: number, outSize: number): Coefficients => {
 
 /** Resample.c's `clip8`: the 22-bit fixed-point sum to a byte. */
 const clip8 = (sum: number) => {
-  const value = Math.floor(sum / (1 << PRECISION_BITS));
+  const value = sum >> PRECISION_BITS;
   return value < 0 ? 0 : value > 255 ? 255 : value;
 };
 
@@ -432,6 +432,9 @@ export interface GlyphSet {
 
 const S = 4;
 
+const ONE_CHAR_CODE = 49;
+const MAX_BYTE = 255;
+
 export const createGlyphSet = (data: GlyphData): GlyphSet => {
   const glyphs = new Map<number, Glyph>();
   for (const [codepoint, ends, deltas, flags, advances, offsets] of data.glyphs) {
@@ -439,11 +442,15 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
     let x = 0;
     let y = 0;
     for (let i = 0; i < deltas.length; i += 2) {
-      x += deltas[i] ?? 0;
-      y += deltas[i + 1] ?? 0;
+      x += deltas[i]!;
+      y += deltas[i + 1]!;
       points.push(x, y);
     }
-    glyphs.set(codepoint, { ends, points, onCurve: [...flags].map((flag) => flag === '1'), advances, offsets });
+    const onCurve = new Uint8Array(flags.length);
+    for (let i = 0; i < flags.length; i += 1) {
+      onCurve[i] = flags.charCodeAt(i) === ONE_CHAR_CODE ? 1 : 0;
+    }
+    glyphs.set(codepoint, { ends, points, onCurve, advances, offsets });
   }
   const sizeIndex = new Map(data.sizes.map((size, index) => [size.px, index]));
   const bitmaps = new Map<string, GlyphBitmap>();
@@ -566,10 +573,20 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
     const ch = cy1 - cy0;
     const canvas = new Uint8Array(cw * ch);
     for (const { bitmap, left, top } of placed) {
-      for (let row = Math.max(0, cy0 - top); row < Math.min(bitmap.rows, cy1 - top); row += 1) {
-        for (let column = Math.max(0, cx0 - left); column < Math.min(bitmap.width, cx1 - left); column += 1) {
-          const at = (top + row - cy0) * cw + left + column - cx0;
-          canvas[at] = blend255(canvas[at] ?? 0, bitmap.pixels[row * bitmap.width + column] ?? 0);
+      const rowStart = Math.max(0, cy0 - top);
+      const rowEnd = Math.min(bitmap.rows, cy1 - top);
+      const colStart = Math.max(0, cx0 - left);
+      const colEnd = Math.min(bitmap.width, cx1 - left);
+      const pixels = bitmap.pixels;
+      for (let row = rowStart; row < rowEnd; row += 1) {
+        let at = (top + row - cy0) * cw + left + colStart - cx0;
+        let src = row * bitmap.width + colStart;
+        for (let column = colStart; column < colEnd; column += 1, at += 1, src += 1) {
+          const mask = pixels[src]!;
+          if (mask === 0) {
+            continue;
+          }
+          canvas[at] = canvas[at] === 0 ? mask : blend255(canvas[at]!, mask);
         }
       }
     }
@@ -582,28 +599,84 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
     const [oy0, oy1] = reach(vertical, frameHeight, cy0, cy1);
     const ow = ox1 - ox0;
     const oh = oy1 - oy0;
+    const hWeights = horizontal.weights;
+    const hKsize = horizontal.ksize;
+    const hSrcStart = new Int32Array(ow);
+    const hWeightStart = new Int32Array(ow);
+    const hTapCount = new Int32Array(ow);
+    for (let i = 0; i < ow; i += 1) {
+      const ox = ox0 + i;
+      const start = horizontal.bounds[ox * 2]!;
+      const count = horizontal.bounds[ox * 2 + 1]!;
+      const t0 = Math.max(0, cx0 - start);
+      const t1 = Math.min(count, cx1 - start);
+      hSrcStart[i] = start + t0 - cx0;
+      hWeightStart[i] = ox * hKsize + t0;
+      hTapCount[i] = Math.max(0, t1 - t0);
+    }
+
+    const halfBias = 1 << (PRECISION_BITS - 1);
     const rows = new Uint8Array(ch * ow);
     for (let row = 0; row < ch; row += 1) {
-      for (let ox = ox0; ox < ox1; ox += 1) {
-        const start = horizontal.bounds[ox * 2] ?? 0;
-        const count = horizontal.bounds[ox * 2 + 1] ?? 0;
-        let sum = 1 << (PRECISION_BITS - 1);
-        for (let t = Math.max(0, cx0 - start); t < Math.min(count, cx1 - start); t += 1) {
-          sum += (canvas[row * cw + start + t - cx0] ?? 0) * (horizontal.weights[ox * horizontal.ksize + t] ?? 0);
+      const rowBase = row * cw;
+      const dstBase = row * ow;
+      for (let i = 0; i < ow; i += 1) {
+        const taps = hTapCount[i]!;
+        let sum = halfBias;
+        let s = rowBase + hSrcStart[i]!;
+        let w = hWeightStart[i]!;
+        const wEnd = w + taps;
+        const wEnd4 = w + (taps & ~3);
+        for (; w < wEnd4; w += 4, s += 4) {
+          sum +=
+            canvas[s]! * hWeights[w]! +
+            canvas[s + 1]! * hWeights[w + 1]! +
+            canvas[s + 2]! * hWeights[w + 2]! +
+            canvas[s + 3]! * hWeights[w + 3]!;
         }
-        rows[row * ow + ox - ox0] = clip8(sum);
+        for (; w < wEnd; w += 1, s += 1) {
+          sum += canvas[s]! * hWeights[w]!;
+        }
+        rows[dstBase + i] = clip8(sum);
       }
     }
+
     const out = new Float32Array(ow * oh);
+    const vWeights = vertical.weights;
+    const vKsize = vertical.ksize;
+    const acc = new Int32Array(ow);
     for (let oy = oy0; oy < oy1; oy += 1) {
-      const start = vertical.bounds[oy * 2] ?? 0;
-      const count = vertical.bounds[oy * 2 + 1] ?? 0;
-      for (let ox = 0; ox < ow; ox += 1) {
-        let sum = 1 << (PRECISION_BITS - 1);
-        for (let t = Math.max(0, cy0 - start); t < Math.min(count, cy1 - start); t += 1) {
-          sum += (rows[(start + t - cy0) * ow + ox] ?? 0) * (vertical.weights[oy * vertical.ksize + t] ?? 0);
+      const start = vertical.bounds[oy * 2]!;
+      const count = vertical.bounds[oy * 2 + 1]!;
+      const t0 = Math.max(0, cy0 - start);
+      const t1 = Math.min(count, cy1 - start);
+      acc.fill(halfBias);
+      const wBase = oy * vKsize;
+      let t = t0;
+      const tEnd4 = t0 + ((t1 - t0) & ~3);
+      for (; t < tEnd4; t += 4) {
+        const w0 = vWeights[wBase + t]!;
+        const w1 = vWeights[wBase + t + 1]!;
+        const w2 = vWeights[wBase + t + 2]!;
+        const w3 = vWeights[wBase + t + 3]!;
+        const b0 = (start + t - cy0) * ow;
+        const b1 = b0 + ow;
+        const b2 = b1 + ow;
+        const b3 = b2 + ow;
+        for (let ox = 0; ox < ow; ox += 1) {
+          acc[ox] = acc[ox]! + rows[b0 + ox]! * w0 + rows[b1 + ox]! * w1 + rows[b2 + ox]! * w2 + rows[b3 + ox]! * w3;
         }
-        out[(oy - oy0) * ow + ox] = clip8(sum) / 255;
+      }
+      for (; t < t1; t += 1) {
+        const w = vWeights[wBase + t]!;
+        const srcBase = (start + t - cy0) * ow;
+        for (let ox = 0; ox < ow; ox += 1) {
+          acc[ox] = acc[ox]! + rows[srcBase + ox]! * w;
+        }
+      }
+      const outBase = (oy - oy0) * ow;
+      for (let ox = 0; ox < ow; ox += 1) {
+        out[outBase + ox] = clip8(acc[ox]!) / MAX_BYTE;
       }
     }
     return { alpha: { x: ox0, y: oy0, width: ow, height: oh, data: out }, end, clipped };

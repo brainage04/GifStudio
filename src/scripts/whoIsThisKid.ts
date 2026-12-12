@@ -11,6 +11,7 @@ import {
   preparePicture,
   resolvePictureShape,
   type Captions,
+  type Picture,
   type PicturePlacement,
   type TemplatePixels,
   type WhoIsThisKidTemplate,
@@ -79,6 +80,7 @@ let glyphSet: Promise<GlyphSet> | null = null;
 /** The captions for the last word drawn; their text layers are reused until the word changes. */
 let captions: { word: string; value: Captions } | null = null;
 let decodedPicture: { file: File; image: ImageData } | null = null;
+let preparedPicture: { key: string; file: File; value: Picture } | null = null;
 let pictureSize = { width: 0, height: 0 };
 /** The part of the picture that is used: a square in its natural pixels, centred until the reader crops. */
 let pictureCrop: Box = { x: 0, y: 0, width: 0, height: 0 };
@@ -417,11 +419,15 @@ const render = async () => {
     const image = await readPicture(file);
     signal.throwIfAborted();
 
-    const picture = preparePicture(image.data, image.width, image.height, {
-      crop,
-      shape,
-      maxSize: pictureSizeLimit(template, placement.scale),
-    });
+    const maxSize = pictureSizeLimit(template, placement.scale);
+    const pictureKey = `${crop.x}|${crop.y}|${crop.width}|${crop.height}|${shape}|${maxSize}`;
+    let picture: Picture;
+    if (preparedPicture?.file === file && preparedPicture.key === pictureKey) {
+      picture = preparedPicture.value;
+    } else {
+      picture = preparePicture(image.data, image.width, image.height, { crop, shape, maxSize });
+      preparedPicture = { key: pictureKey, file, value: picture };
+    }
     const frames = new Uint8Array(frameBytes * template.frames.length);
     for (let index = 0; index < template.frames.length; index += 1) {
       if (index % 4 === 0) {
@@ -432,10 +438,11 @@ const render = async () => {
         await promise;
         signal.throwIfAborted();
       }
-      frames.set(
-        composeFrame(template, pixels, index, picture, { placement, captions: wordCaptions }),
-        index * frameBytes,
-      );
+      composeFrame(template, pixels, index, picture, {
+        placement,
+        captions: wordCaptions,
+        target: frames.subarray(index * frameBytes, (index + 1) * frameBytes),
+      });
     }
 
     progress('Encoding GIF...');
