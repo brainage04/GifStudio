@@ -54,17 +54,22 @@ export const frameSequenceInput = (frames: readonly { name: string; durationMs: 
  * pretending it recovered. Aborting `signal` rejects with its reason.
  */
 export const decodeAnimationFrames = async (file: File, signal?: AbortSignal): Promise<DecodedAnimation | null> => {
+  signal?.throwIfAborted();
   if (typeof ImageDecoder === 'undefined' || typeof OffscreenCanvas === 'undefined') {
     return null;
   }
   if (!(await ImageDecoder.isTypeSupported(file.type))) {
+    signal?.throwIfAborted();
     return null;
   }
+  signal?.throwIfAborted();
 
   const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type });
   try {
+    signal?.throwIfAborted();
     await decoder.completed;
     await decoder.tracks.ready;
+    signal?.throwIfAborted();
     const totalFrames = decoder.tracks.selectedTrack?.frameCount ?? 0;
     const frameCount = Math.min(totalFrames, MAX_DECODED_FRAMES);
     if (!frameCount) {
@@ -72,39 +77,53 @@ export const decodeAnimationFrames = async (file: File, signal?: AbortSignal): P
     }
 
     const first = await decoder.decode({ frameIndex: 0 });
-    const width = first.image.displayWidth || first.image.codedWidth;
-    const height = first.image.displayHeight || first.image.codedHeight;
-    if (!width || !height) {
-      first.image.close();
-      return null;
-    }
-
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext('2d');
-    if (!context) {
-      first.image.close();
-      return null;
-    }
-
-    const frames: DecodedFrame[] = [];
-    let frame = first;
-    for (let index = 0; index < frameCount; index += 1) {
-      if (index > 0) {
-        signal?.throwIfAborted();
-        frame = await decoder.decode({ frameIndex: index });
+    let frame: { image: VideoFrame } | null = first;
+    try {
+      signal?.throwIfAborted();
+      const width = first.image.displayWidth || first.image.codedWidth;
+      const height = first.image.displayHeight || first.image.codedHeight;
+      if (!width || !height) {
+        return null;
       }
-      context.clearRect(0, 0, width, height);
-      context.drawImage(frame.image, 0, 0, width, height);
-      const durationMs = (frame.image.duration ?? 0) / 1000;
-      frame.image.close();
-      const blob = await canvas.convertToBlob({ type: 'image/png' });
-      frames.push({
-        data: new Uint8Array(await blob.arrayBuffer()),
-        durationMs: Math.max(durationMs || FALLBACK_DURATION_MS, MIN_DURATION_MS),
-      });
-    }
 
-    return { frames, totalFrames };
+      const canvas = new OffscreenCanvas(width, height);
+      const context = canvas.getContext('2d');
+      if (!context) {
+        return null;
+      }
+
+      const frames: DecodedFrame[] = [];
+      for (let index = 0; index < frameCount; index += 1) {
+        if (index > 0) {
+          signal?.throwIfAborted();
+          frame = await decoder.decode({ frameIndex: index });
+        }
+        const current = frame;
+        if (!current) {
+          return null;
+        }
+        let durationMs: number;
+        try {
+          signal?.throwIfAborted();
+          context.clearRect(0, 0, width, height);
+          context.drawImage(current.image, 0, 0, width, height);
+          durationMs = (current.image.duration ?? 0) / 1000;
+        } finally {
+          current.image.close();
+          frame = null;
+        }
+        const blob = await canvas.convertToBlob({ type: 'image/png' });
+        signal?.throwIfAborted();
+        frames.push({
+          data: new Uint8Array(await blob.arrayBuffer()),
+          durationMs: Math.max(durationMs || FALLBACK_DURATION_MS, MIN_DURATION_MS),
+        });
+      }
+
+      return { frames, totalFrames };
+    } finally {
+      frame?.image.close();
+    }
   } catch (error) {
     if (signal?.aborted) {
       throw error;

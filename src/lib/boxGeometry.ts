@@ -68,6 +68,8 @@ export const resizeBox = (
     const grow = Math.max(1, limits.minWidth / width, limits.minHeight / height);
     width *= grow;
     height *= grow;
+    width = clamp(width, limits.minWidth, maxWidth);
+    height = clamp(height, limits.minHeight, maxHeight);
   }
 
   return {
