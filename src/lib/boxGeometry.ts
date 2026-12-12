@@ -17,18 +17,12 @@ export interface SizeLimits {
 
 export interface ResizeOptions {
   limits: SizeLimits;
-  /** Keep the box inside a `width` x `height` space, as a crop must. */
   contain?: { width: number; height: number };
-  /** Width/height ratio a corner handle keeps; edge handles ignore it. */
   aspect?: number | null;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
-/**
- * The box after dragging the `direction` handle of `start` by `(dx, dy)`: the opposite edge or corner
- * stays put, sizes stay within `limits` (and within `contain` measured from that anchor).
- */
 export const resizeBox = (
   start: Box,
   direction: ResizeDirection,
@@ -56,7 +50,6 @@ export const resizeBox = (
   height = clamp(height, limits.minHeight, maxHeight);
 
   if (aspect && direction.length === 2) {
-    // The edge that moved further leads; then shrink or grow both together back into the limits.
     if (Math.abs(width - start.width) >= Math.abs(height - start.height)) {
       height = width / aspect;
     } else {
@@ -80,7 +73,6 @@ export const resizeBox = (
   };
 };
 
-/** `box` moved by `(dx, dy)` but kept inside a `width` x `height` space. */
 export const moveBoxInside = (box: Box, dx: number, dy: number, space: { width: number; height: number }): Box => ({
   ...box,
   x: clamp(box.x + dx, 0, Math.max(0, space.width - box.width)),

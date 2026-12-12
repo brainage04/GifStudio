@@ -1,12 +1,3 @@
-/**
- * The OpenCV calls the WhoIsThisKid compositor makes, reproduced with OpenCV's border handling and
- * rounding so the browser remake matches the original Python script.
- */
-
-/**
- * A rectangle of single-channel values in frame pixels; the frame is 0 everywhere outside it. The
- * script's arrays are float32 unless NumPy promoted them to float64, and the data type says which.
- */
 export interface Field {
   x: number;
   y: number;
@@ -17,7 +8,6 @@ export interface Field {
 
 export const emptyField = (): Field => ({ x: 0, y: 0, width: 0, height: 0, data: new Float32Array(0) });
 
-/** Python's `round()` and OpenCV's `cvRound`: halves go to the even neighbour. */
 export const roundHalfEven = (value: number) => {
   const floor = Math.floor(value);
   const fraction = value - floor;
@@ -71,7 +61,6 @@ interface Float32Field extends Field {
   data: Float32Array;
 }
 
-/** OpenCV `BORDER_REFLECT_101` (`gfedcb|abcdefgh|gfedcba`), the default border for filtering. */
 const reflect101 = (index: number, length: number) => {
   if (length === 1) {
     return 0;
@@ -83,7 +72,6 @@ const reflect101 = (index: number, length: number) => {
   return p;
 };
 
-/** The Gaussian kernel radius OpenCV picks for `sigma` on a float image (4 sigma each side, odd size). */
 export const gaussianRadius = (sigma: number) => ((roundHalfEven(sigma * 8 + 1) | 1) - 1) / 2;
 
 const buildGaussianKernel = (sigma: number) => {
@@ -161,7 +149,6 @@ const gaussianBlurRange = (
   }
   const { radius, size, kernel } = buildGaussianKernel(sigma);
 
-  // Output columns outside [outStartX, outEndX) only read zeros from the horizontal padding.
   const outStartX = activeStartX > radius ? activeStartX - radius : 0;
   const outEndX = width - activeEndX > radius ? activeEndX + radius : width;
   const totalPixels = width * height;
@@ -177,7 +164,6 @@ const gaussianBlurRange = (
         padded[x + radius] = src[line + reflect101(x, width)]!;
       }
     }
-    // Horizontal taps use shifted copies of the same row. Vertical taps use different rows.
     const start = padded ? 0 : line - radius;
     for (let k = 0; k < size; k += 1) {
       tapLines[k] = start + k;
@@ -205,15 +191,9 @@ const gaussianBlurRange = (
   return out;
 };
 
-/** `cv2.GaussianBlur(src, (0, 0), sigma)` on a single-channel float32 image. */
 export const gaussianBlur = (src: Float32Array, width: number, height: number, sigma: number) =>
   gaussianBlurRange(src, width, height, sigma, 0, width, 0, height);
 
-/**
- * `gaussianBlur` on a binary 0/1 mask whose row `y` is 1 on `[rowStarts[y], rowEnds[y])` and 0
- * elsewhere. Interior all-1 regions and exterior all-0 regions skip convolution while keeping exact
- * kernel summation order on every edge pixel.
- */
 export const gaussianBlurBinarySpans = (
   width: number,
   height: number,
@@ -374,7 +354,6 @@ export const gaussianBlurBinarySpans = (
   return out;
 };
 
-/** `field` grown by `margin` on every side, clipped to the frame, with the new area 0. */
 const grow = (field: Field, margin: number, frameWidth: number, frameHeight: number): Float32Field => {
   const x = Math.max(field.x - margin, 0);
   const y = Math.max(field.y - margin, 0);
@@ -390,7 +369,6 @@ const grow = (field: Field, margin: number, frameWidth: number, frameHeight: num
   return { x, y, width, height, data };
 };
 
-/** `cv2.dilate(src, np.ones((size, size)))` on a frame of values >= 0 that is 0 outside `field`. */
 export const dilateField = (field: Field, size: number, frameWidth: number, frameHeight: number): Field => {
   if (field.width <= 0 || field.height <= 0) {
     return emptyField();
@@ -400,7 +378,6 @@ export const dilateField = (field: Field, size: number, frameWidth: number, fram
   const { width, height, data } = out;
   const activeStartY = field.y - out.y;
   const activeEndY = activeStartY + field.height;
-  // A rectangle's maximum is separable; outside the frame OpenCV's border never wins the maximum.
   const rows = new Float32Array(width * height);
   for (let y = activeStartY; y < activeEndY; y += 1) {
     const line = y * width;
@@ -434,11 +411,6 @@ export const dilateField = (field: Field, size: number, frameWidth: number, fram
   return out;
 };
 
-/**
- * `cv2.GaussianBlur(src, (0, 0), sigma)` on a float32 frame that is 0 outside `field`. The blur runs
- * on the field grown by two kernel radii: wherever that crop stops short of the frame edge, its
- * mirrored border only ever reads zeros, so every value matches blurring the whole frame.
- */
 export const blurField = (field: Field, sigma: number, frameWidth: number, frameHeight: number): Field => {
   if (field.width <= 0 || field.height <= 0) {
     return emptyField();
@@ -461,17 +433,12 @@ export const blurField = (field: Field, sigma: number, frameWidth: number, frame
   };
 };
 
-/** Source pixels and weights for each output index along one axis, flattened. */
 interface AxisTaps {
   index: Int32Array;
   weight: Float32Array | Float64Array;
   offsets: Int32Array;
 }
 
-/**
- * OpenCV's `INTER_AREA` taps along one axis: `computeResizeAreaTab` when the image shrinks on both
- * axes, otherwise its linear taps with area-mode offsets (OpenCV switches on both axes together).
- */
 const areaTaps = (sourceSize: number, outSize: number, shrinking: boolean, stride = 1): AxisTaps => {
   const scale = sourceSize / outSize;
   const indices: number[] = [];
@@ -520,12 +487,6 @@ const areaTaps = (sourceSize: number, outSize: number, shrinking: boolean, strid
   };
 };
 
-/**
- * `cv2.resize(src, (outWidth, outHeight), interpolation=cv2.INTER_AREA)` on interleaved `channels`.
- * A `Uint8Array` source gives rounded bytes and a `Float32Array` source floats, as OpenCV does. When
- * shrinking, OpenCV's `resizeArea_` keeps its weights and running sums in float32 for both, and so
- * does this: a fully opaque mask can come out a hair under 1, which the script's truncating blends see.
- */
 export function resizeArea(
   src: Uint8Array,
   width: number,
@@ -575,10 +536,9 @@ export function resizeArea(
   const size = outHeight * rowStride;
 
   if (shrinking) {
-    // float32 maths when shrinking (resizeArea_<T, float>).
+    // OpenCV resizeArea_ keeps weights and sums in float32 when shrinking (matches truncating blends).
     const rowsSize = height * rowStride;
     const rows = getScratchF32(rowsSize + rowStride);
-    // In shrinking mode every output column's taps are contiguous source columns starting at xStart[x].
     const xStart = new Int32Array(outWidth);
     for (let x = 0; x < outWidth; x += 1) {
       xStart[x] = xIndex[xOffsets[x]!]!;
@@ -744,7 +704,6 @@ export function resizeArea(
     return out instanceof Uint8ClampedArray ? new Uint8Array(out.buffer) : out;
   }
 
-  // The linear enlarge path stays in float64.
   const rowsSize = height * rowStride;
   const rows = getScratchF64(rowsSize);
   rows.fill(0, 0, rowsSize);

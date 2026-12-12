@@ -1,16 +1,5 @@
 #!/usr/bin/env nix-shell
 #!nix-shell -i python3 -p "python3.withPackages(ps: [ps.numpy ps.opencv4 ps.pillow])" ffmpeg
-"""Write the fixtures src/lib/whoIsThisKid.golden.test.ts compares the browser compositor against.
-
-Usage: tools/who-is-this-kid/make_golden.py
-
-Runs who_is_this.py (the original script) on a fixed synthetic picture for each word in WORDS, with
-its defaults (size 1.6, zoom 1, shape auto). The first word is stored for all 47 frames, as the pixels
-that differ from the source GIF; every other word for CAPTION_FRAMES only, as the pixels that differ
-from the first word's output. Each frame is an RGBA crop (alpha 255: this pixel, alpha 0: the
-base's), stacked into one lossless WebP per word. Rerun it after changing who_is_this.py, the
-template or the words; rerun build_template.py first if the template changed.
-"""
 import json
 import os
 import subprocess
@@ -24,17 +13,11 @@ ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 SOURCE = os.path.join(ROOT, 'public', 'assets', 'who-is-this-kid', 'who_is_this_kid.gif')
 OUT = os.path.join(ROOT, 'src', 'lib', '__fixtures__', 'who-is-this-kid')
 W, H, N = 450, 498, 47
-# The default, a one-letter word, a wide six-letter word, the most characters that fit, and words
-# outside ASCII (composite accented capitals, Cyrillic, 'ß' upper-casing to 'SS', Turkish).
 WORDS = ['moid', 'a', 'genius', 'IIIIIIIIIII', 'Ærø', 'друг', 'maß', 'Ğış']
-# One frame per caption size and fade path: the question (108 px), the zooming label at 92 px while
-# still fading in (the soft-blur path), at 128 px, and at 132 px fully in.
 CAPTION_FRAMES = [29, 35, 38, 46]
 
 
 def picture(path):
-    """A 320x240 opaque picture of flat shapes (the script centre-crops it to 240x240); flat colours
-    keep the stored frames small while every edge still goes through the resize, mask and regrade."""
     im = Image.new('RGB', (320, 240), (40, 90, 200))
     d = ImageDraw.Draw(im)
     d.ellipse((90, 40, 230, 180), fill=(250, 220, 40))

@@ -1,19 +1,6 @@
 #!/usr/bin/env nix-shell
 #!nix-shell -i python3 -p "python3.withPackages(ps: [ps.pillow ps.numpy ps.opencv4])" ffmpeg
-"""Remake who_is_this_kid.gif with a profile picture over the kid's face and "KID" swapped for a word.
-
-Usage: ./who_is_this.py PFP --word WORD [-o OUT.gif] [--raw] [--scale 1.6] [--zoom 1.0] [--shape auto|circle|square|alpha]
-
-PFP can be any image Pillow reads (JPG, PNG, WebP, ...); JPEG EXIF rotation is honoured.
-
-The kid's face is tracked with OpenCV, "KID" is painted out of both captions and redrawn as
-the chosen word (Montserrat.ttf next to this script), and the picture is pasted per frame with the
-captions/arrow kept on top. Requires ffmpeg on PATH.
-
-This is the original script the WhoIsThisKid page was ported from. It stays here as the reference
-the browser compositor is tested against (src/lib/whoIsThisKid.golden.test.ts; regenerate its
-fixtures with tools/who-is-this-kid/make_golden.py).
-"""
+"""Remake who_is_this_kid.gif with a profile picture over the kid's face and a replacement word."""
 import argparse
 import os
 import subprocess
@@ -26,7 +13,6 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# ---------------------------------------------------------------- io
 def read_gif(path):
     probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries',
                             'stream=width,height', '-of', 'csv=p=0', path],
@@ -53,7 +39,7 @@ def write_gif(path, frames, w, h, fps=22):
 def load_pfp(path, zoom, shape):
     im = Image.open(path)
     im.seek(0)
-    im = ImageOps.exif_transpose(im).convert('RGBA')  # phone JPEGs are often stored rotated
+    im = ImageOps.exif_transpose(im).convert('RGBA')
     side = min(im.size)
     keep = max(8, int(side * zoom))
     l, t = (im.width - keep) // 2, (im.height - keep) // 2
@@ -76,7 +62,6 @@ def load_pfp(path, zoom, shape):
     return bgr, mask
 
 
-# ---------------------------------------------------------------- face track
 def cascade_path():
     root = os.path.realpath(cv2.__file__)
     for _ in range(5):
@@ -97,7 +82,6 @@ def track_face(frames):
         if c:
             x, y, w, h = max(c, key=lambda d: d[2])
             det[n] = (x + w / 2, y + h / 2, w)
-    # the kid slides in from the right edge: template-match backwards from the first detection
     first = min(det)
     cx, cy, s = det[first]
     tpl = frames[first][int(cy - s * .35):int(cy + s * .35), int(cx - s * .35):int(cx + s * .35)]
@@ -133,7 +117,7 @@ def paste_face(img, n, sm, ref, pfp, pmask, scale):
     x0, y0 = int(round(cx - size / 2)), int(round(cy - size / 2 - s * 0.08))
     spr = cv2.resize(pfp, (size, size), interpolation=cv2.INTER_AREA).astype(np.float32)
     m = cv2.resize(pmask, (size, size), interpolation=cv2.INTER_AREA)
-    if n >= 33:  # white flash and regrade: per-channel linear map fitted against the clean last frame
+    if n >= 33:
         last = max(sm)
         x, y, w = int(cx - s / 2), int(cy - s / 2), int(s)
         rx, ry, rs = sm[last]
@@ -154,7 +138,6 @@ def paste_face(img, n, sm, ref, pfp, pmask, scale):
     return img
 
 
-# ---------------------------------------------------------------- captions
 class Text:
     def __init__(self, font_path, w, h):
         self.font_path, self.W, self.H = font_path, w, h
@@ -171,7 +154,6 @@ class Text:
         return self.cache[px]
 
     def layer(self, text, cap_h, x0, base_y, track):
-        """Alpha mask (H, W) of `text` with cap height ~cap_h, left edge x0, baseline base_y; returns (mask, end_x)."""
         S = 4
         f = self.font(int(round(cap_h / 0.70)) * S)
         im = Image.new('L', (self.W * S, self.H * S), 0)
@@ -223,7 +205,6 @@ def red_geom(frame):
     return xs.min(), xs.max(), rg.max(), base
 
 
-# ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('pfp', help='profile picture (any format Pillow reads; non-square is centre-cropped)')
@@ -254,10 +235,8 @@ def main():
     text = Text(args.font, W, H)
     ref = frames[N - 1]
 
-    # "WHO IS THIS KID?" (frames 22-32): KID at x 302-350, '?' at 356-366, caps 289-307
     ref_pink = pink_mask(frames[29])[285:312, 300:352].sum()
     ref_q = white_mask(frames[29])[285:312, 354:368].sum()
-    # "*RANDOM KID*" (frames 35-46, zooms in): in the last frame spans x 61-310
     red_x0, red_x1 = 61, 310
     red_base_ref = red_geom(frames[46])[3]
 
@@ -284,7 +263,7 @@ def main():
             restore = red_mask(orig)
             restore[:166, kx0:kx1] = False
             restore[245:] = False
-            restore[166:, int(mp(252)):] = False  # arrow stays on top, but not the kid's face
+            restore[166:, int(mp(252)):] = False
             seg = orig[125:160, int(mp(75)):int(mp(227))].astype(int)
             rgv = seg[..., 2] - seg[..., 1]
             col = np.median(seg[rgv >= np.percentile(rgv, 80)], 0)
@@ -310,11 +289,10 @@ def main():
             fade = np.clip((strength - 40) / 130.0, 0, 1)
             sharp, _ = text.layer(word, 23 * sc, mp(244), 154 + (base - red_base_ref), 2.0 * sc)
             a = sharp
-            if fade < 0.95:  # caption is still fading/zooming in: match its softness
+            if fade < 0.95:
                 a = cv2.GaussianBlur(sharp, (0, 0), 0.3 + 2.0 * (1 - fade)) * (0.55 + 0.45 * fade)
             img = composite(img, np.clip(glow(sharp, 5, 3.5) * 0.7, 0, 1) * fade, (25, 10, 90))
             img = composite(img, a, col)
-            # trailing '*': reuse the caption's own leading asterisk
             lx0, lx1 = int(mp(58)), int(mp(74)) + 1
             fx = (sharp > 0.3).any(0).nonzero()[0].max() + int(round(2 * sc))
             patch = orig[118:166, lx0:lx1].astype(np.float32)

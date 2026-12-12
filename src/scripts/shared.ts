@@ -25,7 +25,7 @@ export const errorMessage = (error: unknown, fallback: string) => {
 
 const supportedImageName = /\.(gif|jpe?g|png|webp)$/i;
 
-// Dropped files and CORS responses do not always carry a MIME type, so the filename is a fallback signal.
+// Dropped files and CORS responses may omit MIME type, so check extension too.
 export const isSupportedImage = (file: File) => file.type.startsWith('image/') || supportedImageName.test(file.name);
 
 const filenameFromUrl = (value: string, fallback: string) => {
@@ -64,7 +64,6 @@ export const fetchRemoteFile = async (value: string, accept: string, fallback: s
   });
 };
 
-/** Highlight `zone` while files are dragged over it and hand dropped files to `onFiles`. */
 export const bindDropzone = (zone: HTMLElement, onFiles: (files: FileList | null) => void) => {
   for (const eventName of ['dragenter', 'dragover']) {
     zone.addEventListener(eventName, (event) => {
@@ -81,7 +80,6 @@ export const bindDropzone = (zone: HTMLElement, onFiles: (files: FileList | null
   zone.addEventListener('drop', (event) => onFiles(event.dataTransfer?.files ?? null));
 };
 
-/** The image file in a paste event, named after its type when the clipboard gave it no name. */
 export const pastedImage = (event: ClipboardEvent) => {
   const item = Array.from(event.clipboardData?.items ?? []).find(
     (entry) => entry.kind === 'file' && entry.type.startsWith('image/'),
@@ -97,17 +95,11 @@ export const pastedImage = (event: ClipboardEvent) => {
       });
 };
 
-/** Flash `zone` the way a drag does, to show where a paste went. */
 export const flashDropzone = (zone: HTMLElement) => {
   zone.classList.add('is-dragging');
   window.setTimeout(() => zone.classList.remove('is-dragging'), 600);
 };
 
-/**
- * Load `images` eagerly when they start in the first screenful of the page and lazily below it (what
- * Astro's audit expects). Layout shifts as images load and panels resize, so call the returned
- * function after anything that can move them; window resizes are handled here.
- */
 export const manageImageLoading = (images: readonly HTMLImageElement[]) => {
   const sync = () => {
     for (const image of images) {
@@ -122,7 +114,21 @@ export const manageImageLoading = (images: readonly HTMLImageElement[]) => {
   return queue;
 };
 
-/** The page's FFmpeg renderer, plus the tail of FFmpeg's log for error messages. */
+export const enableDownload = (link: HTMLAnchorElement, button: HTMLButtonElement, url: string, filename: string) => {
+  link.href = url;
+  link.download = filename;
+  button.disabled = false;
+  button.classList.remove('disabled');
+  button.removeAttribute('aria-disabled');
+};
+
+export const disableDownloadControl = (link: HTMLAnchorElement, button: HTMLButtonElement) => {
+  link.removeAttribute('href');
+  button.disabled = true;
+  button.classList.add('disabled');
+  button.setAttribute('aria-disabled', 'true');
+};
+
 export const createRenderer = () => {
   const ffmpeg = new FFmpeg();
   let lastLog = '';
@@ -138,7 +144,6 @@ export const createRenderer = () => {
     resetLog: () => {
       lastLog = '';
     },
-    /** The last meaningful FFmpeg log line, with a leading space, or ''. */
     logDetail: () => {
       const detail = lastLog
         .split(/[\r\n]+/)

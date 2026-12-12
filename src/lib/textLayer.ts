@@ -1,32 +1,14 @@
 import { emptyField, roundHalfEven, type Field } from './pixelOps';
 
-/**
- * who_is_this.py's `Text.layer`, reproduced exactly: Pillow 12 drawing one character at a time with
- * FreeType 2.14 at 4x, then reducing the 4x canvas with `Image.LANCZOS`.
- *
- * tools/who-is-this-kid/build_template.py exports the font as FreeType loads it (glyphs.json) and
- * checks, for every exported character and caption size, that Pillow draws exactly FreeType's bitmap
- * where `layer` below puts it. At the caption sizes the font's hinting program switches itself off,
- * so a glyph bitmap is its scaled outline run through FreeType's anti-aliasing rasteriser
- * (src/smooth/ftgrays.c), ported below with its integer arithmetic.
- */
-
-/** glyphs.json as build_template.py writes it. */
 export interface GlyphData {
   font: string;
   weight: number;
-  /** Each caption size in 4x pixels, with FreeType's 16.16 scale from font units to 26.6 pixels. */
   sizes: { px: number; xScale: number; yScale: number }[];
-  /**
-   * `[codepoint, contour end indices, points as deltas from the previous point (unrounded 26.6 font
-   * units), on-curve flags ('1'/'0'), advance per size (26.6 pixels), per size [[contour, dx, dy]]]`.
-   */
   glyphs: [number, number[], number[], string, number[], [number, number, number][][]][];
 }
 
 interface Glyph {
   ends: number[];
-  /** Absolute unrounded points, x and y interleaved. */
   points: number[];
   onCurve: Uint8Array;
   advances: number[];
@@ -38,35 +20,25 @@ interface GlyphBitmap {
   top: number;
   width: number;
   rows: number;
-  /** Rows top to bottom. */
   pixels: Uint8Array;
 }
 
-/** FreeType's `FT_MulFix`: `a * b / 0x10000`, rounded half away from zero. */
 const mulFix = (a: number, b: number) => {
   const product = Math.floor((Math.abs(a) * Math.abs(b) + 0x8000) / 0x10000);
   return a < 0 !== b < 0 ? -product : product;
 };
 
-// ---------------------------------------------------------------- FreeType's gray rasteriser
-
 const PIXEL_BITS = 8;
 const ONE_PIXEL = 1 << PIXEL_BITS;
 const TWO_POW_32 = 2 ** 32;
 
-/** `FT_UDIV(a, b)` with `b ## _r = 0xFFFFFFFF / b`: `(a * r) >> 32` on 64-bit unsigned values. */
 const udiv = (a: number, reciprocal: number) => {
   const high = Math.floor(reciprocal / 0x10000);
   const low = reciprocal % 0x10000;
   return Math.floor((a * high + Math.floor((a * low) / 0x10000)) / 0x10000);
 };
 
-/**
- * `gray_raster_render` for a non-zero-winding outline in 26.6 bitmap coordinates (y up from the
- * bottom row), into a `width` x `rows` bitmap.
- */
 const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width: number, rows: number) => {
-  // One cell per pixel plus one for everything clipped on the left (FreeType's `min_ex - 1`).
   const stride = width + 1;
   const cover = new Float64Array(rows * stride);
   const area = new Float64Array(rows * stride);
@@ -84,7 +56,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
     }
   };
 
-  // gray_render_line, the FT_INT64 variant.
   const renderLine = (toX: number, toY: number) => {
     let ey1 = rasY >> PIXEL_BITS;
     const ey2 = toY >> PIXEL_BITS;
@@ -133,7 +104,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
       const dyR = ey1 !== ey2 ? Math.trunc(0xffffffff / dy) : 0;
       do {
         if (prod - dx * ONE_PIXEL > 0 && prod <= 0) {
-          // left
           fx2 = 0;
           fy2 = udiv(-prod, -dxR);
           prod -= dy * ONE_PIXEL;
@@ -142,7 +112,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
           fy1 = fy2;
           ex1 -= 1;
         } else if (prod - dx * ONE_PIXEL + dy * ONE_PIXEL > 0 && prod - dx * ONE_PIXEL <= 0) {
-          // up
           prod -= dx * ONE_PIXEL;
           fx2 = udiv(-prod, dyR);
           fy2 = ONE_PIXEL;
@@ -151,7 +120,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
           fy1 = 0;
           ey1 += 1;
         } else if (prod + dy * ONE_PIXEL >= 0 && prod - dx * ONE_PIXEL + dy * ONE_PIXEL <= 0) {
-          // right
           prod += dy * ONE_PIXEL;
           fx2 = ONE_PIXEL;
           fy2 = udiv(prod, dxR);
@@ -160,7 +128,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
           fy1 = fy2;
           ex1 += 1;
         } else {
-          // down
           fx2 = udiv(prod, -dyR);
           fy2 = 0;
           prod += dx * ONE_PIXEL;
@@ -180,7 +147,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
     rasY = toY;
   };
 
-  // gray_render_conic, the FT_INT64 forward-differencing variant; inputs in 26.6.
   const renderConic = (controlX: number, controlY: number, toX: number, toY: number) => {
     const p0x = rasX;
     const p0y = rasY;
@@ -236,7 +202,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
     setCell(rasX >> PIXEL_BITS, rasY >> PIXEL_BITS);
   };
 
-  // FT_Outline_Decompose for TrueType outlines (on-curve points and conic control points only).
   let first = 0;
   for (const last of ends) {
     const px = (i: number) => points[i * 2] ?? 0;
@@ -295,8 +260,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
     first = last + 1;
   }
 
-  // gray_sweep with the non-zero fill rule. Visiting every pixel as a cell gives the same bytes as
-  // FreeType's sparse cell list, whose gaps it fills with the running cover.
   const coverage = (value: number) => {
     let c = Math.floor(value / 2 ** (PIXEL_BITS * 2 + 1 - 8));
     if (c < 0) {
@@ -319,8 +282,6 @@ const rasterize = (points: number[], onCurve: Uint8Array, ends: number[], width:
   return pixels;
 };
 
-// ---------------------------------------------------------------- Pillow's Lanczos reduce
-
 const PRECISION_BITS = 32 - 8 - 2;
 
 const sinc = (value: number) => {
@@ -334,14 +295,11 @@ const sinc = (value: number) => {
 const lanczos = (x: number) => (x >= -3 && x < 3 ? sinc(x) * sinc(x / 3) : 0);
 
 interface Coefficients {
-  /** First source index and tap count per output index. */
   bounds: Int32Array;
-  /** `ksize` fixed-point weights per output index. */
   weights: Int32Array;
   ksize: number;
 }
 
-/** Resample.c's `precompute_coeffs` and `normalize_coeffs_8bpc` for Lanczos over a whole axis. */
 const coefficients = (inSize: number, outSize: number): Coefficients => {
   const scale = inSize / outSize;
   const filterScale = Math.max(scale, 1);
@@ -371,13 +329,11 @@ const coefficients = (inSize: number, outSize: number): Coefficients => {
   return { bounds, weights, ksize };
 };
 
-/** Resample.c's `clip8`: the 22-bit fixed-point sum to a byte. */
 const clip8 = (sum: number) => {
   const value = sum >> PRECISION_BITS;
   return value < 0 ? 0 : value > 255 ? 255 : value;
 };
 
-/** The output indices whose taps reach source indices `from` to `to` (exclusive). */
 const reach = (c: Coefficients, outSize: number, from: number, to: number) => {
   let first = -1;
   let last = -1;
@@ -392,33 +348,23 @@ const reach = (c: Coefficients, outSize: number, from: number, to: number) => {
   return [first, last + 1] as const;
 };
 
-// ---------------------------------------------------------------- Pillow's per-character drawing
-
-/** Pillow's `PIXEL()`: 26.6 to whole pixels, halves up. */
 const pixelRound = (value: number) => Math.floor((value + 32) / 64);
 
-/** C's `round()`: halves away from zero. */
 const cRound = (value: number) => Math.sign(value) * Math.floor(Math.abs(value) + 0.5);
 
-/** Pillow's `BLEND(mask, out, 255)` for an "L" image: `DIV255(out * (255 - mask) + 255 * mask)`. */
 const blend255 = (out: number, mask: number) => {
   const tmp = out * (255 - mask) + 255 * mask + 128;
   return ((tmp >> 8) + tmp) >> 8;
 };
 
 export interface TextLayer {
-  /** `np.asarray(im, np.float32) / 255`. */
   alpha: Field;
-  /** Where the pen ended, in frame pixels: `Text.layer`'s second return value. */
   end: number;
-  /** Whether part of a glyph fell outside the frame (Pillow clips it). */
   clipped: boolean;
 }
 
 export interface GlyphSet {
-  /** The characters of `text` the glyph data cannot draw exactly as the script does. */
   unsupported: (text: string) => string[];
-  /** `Text.layer(text, cap_h, x0, base_y, track)` on a `frameWidth` x `frameHeight` frame. */
   layer: (
     text: string,
     capHeight: number,
@@ -456,7 +402,6 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
   const bitmaps = new Map<string, GlyphBitmap>();
   const axes = new Map<string, Coefficients>();
 
-  /** FT_Load_Glyph + FT_Render_Glyph at size `index`: the bitmap and its offset from the origin. */
   const glyphBitmap = (codepoint: number, glyph: Glyph, index: number): GlyphBitmap => {
     const key = `${codepoint}:${index}`;
     const cached = bitmaps.get(key);
@@ -467,7 +412,6 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
     if (!size) {
       throw new Error(`The glyph data has no size ${index}.`);
     }
-    // Scale as ttgload.c does for a variation instance, then add composite components' offsets.
     const points = glyph.points.map((value, i) =>
       Math.floor((mulFix(value, i % 2 === 0 ? size.xScale : size.yScale) + 32) / 64),
     );
@@ -490,7 +434,6 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
         yMin = Math.min(yMin, points[i + 1] ?? 0);
         yMax = Math.max(yMax, points[i + 1] ?? 0);
       }
-      // ft_glyphslot_preset_bitmap for FT_RENDER_MODE_NORMAL.
       const left = Math.floor(xMin / 64);
       const bottom = Math.floor(yMin / 64);
       const top = Math.ceil(yMax / 64);
@@ -516,7 +459,6 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
   const unsupported = (text: string) => [...new Set([...text].filter((ch) => !glyphs.has(ch.codePointAt(0) ?? 0)))];
 
   const layer: GlyphSet['layer'] = (text, capHeight, x0, baseY, track, frameWidth, frameHeight) => {
-    // int(round(cap_h / 0.70)) * S
     const px = roundHalfEven(capHeight / 0.7) * S;
     const index = sizeIndex.get(px);
     if (index === undefined) {
@@ -525,8 +467,6 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
     const canvasWidth = frameWidth * S;
     const canvasHeight = frameHeight * S;
 
-    // Place each character as ImageDraw.text((x, base_y * S), ch, anchor='ls') does: Pillow renders
-    // the glyph at the origin and moves it by whole pixels, rounding the fractional start in float32.
     const placed: { bitmap: GlyphBitmap; left: number; top: number }[] = [];
     let x = x0 * S;
     const y = baseY * S;
@@ -550,7 +490,6 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
       return { alpha: emptyField(), end, clipped: false };
     }
 
-    // The 4x canvas, only where glyphs landed (Pillow clips them to the image).
     let cx0 = Infinity;
     let cy0 = Infinity;
     let cx1 = -Infinity;
@@ -591,8 +530,6 @@ export const createGlyphSet = (data: GlyphData): GlyphSet => {
       }
     }
 
-    // Image.resize((W, H), Image.LANCZOS): horizontal pass to bytes, then vertical, for the outputs
-    // whose taps reach the inked canvas (every other output is exactly 0).
     const horizontal = axis(canvasWidth, frameWidth);
     const vertical = axis(canvasHeight, frameHeight);
     const [ox0, ox1] = reach(horizontal, frameWidth, cx0, cx1);

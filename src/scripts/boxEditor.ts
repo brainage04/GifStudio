@@ -1,22 +1,14 @@
 import { resizeBox, resizeDirections, type Box, type ResizeDirection, type ResizeOptions } from '../lib/boxGeometry';
 
 export interface BoxEditorOptions {
-  /** Positioned element the box sits in; its rendered width spans `space().width` units. */
   stage: HTMLElement;
-  /** The absolutely positioned box; dragging it moves, its added handles resize. */
   element: HTMLElement;
   space: () => { width: number; height: number };
-  /** The box as it is now, in `space` units. */
   current: () => Box;
-  /** Resize rules for a handle drag that started from `start`. */
   resizeOptions: (start: Box, shiftKey: boolean) => ResizeOptions;
-  /** Where a drag of `(dx, dy)` from `start` puts the box. */
   move: (start: Box, dx: number, dy: number) => Box;
-  /** A pointer went down on the box or a handle. */
   onStart?: () => void;
-  /** The new box at most once per animation frame while a pointer is down, then with `done` on release. */
   onChange: (box: Box, done: boolean) => void;
-  /** Ignore pointers while this is false (e.g. nothing loaded yet). */
   enabled?: () => boolean;
 }
 
@@ -33,7 +25,6 @@ type ActivePointer = {
 const isResizeDirection = (value: string | undefined): value is ResizeDirection =>
   resizeDirections.some((direction) => direction === value);
 
-/** Drag-to-move and eight-handle resize for a box over a stage, in the stage's own units. */
 export const createBoxEditor = (options: BoxEditorOptions) => {
   const { stage, element } = options;
   for (const direction of resizeDirections) {
@@ -46,7 +37,6 @@ export const createBoxEditor = (options: BoxEditorOptions) => {
 
   const stageScale = () => stage.getBoundingClientRect().width / (options.space().width || 1);
   let active: ActivePointer | null = null;
-  /** The latest pointer position not yet applied; moves are applied at most once per animation frame. */
   let pending: { clientX: number; clientY: number; shiftKey: boolean } | null = null;
   let frame = 0;
 
@@ -114,9 +104,7 @@ export const createBoxEditor = (options: BoxEditorOptions) => {
   window.addEventListener('pointercancel', end);
 
   return {
-    /** Position the box element for `box` at the stage's current rendered size. */
     layout: (box: Box) => {
-      // During a drag the stage cannot change size, so skip measuring it (which forces a layout).
       const scale = active?.scale ?? stageScale();
       element.style.left = `${box.x * scale}px`;
       element.style.top = `${box.y * scale}px`;
@@ -126,10 +114,6 @@ export const createBoxEditor = (options: BoxEditorOptions) => {
   };
 };
 
-/**
- * Show only the `crop` part of `image` filling its box: the image is scaled and shifted inside an
- * `overflow: hidden` parent. `natural` is the image's full size.
- */
 export const showCrop = (image: HTMLElement, crop: Box, natural: { width: number; height: number }) => {
   image.style.width = `${(natural.width / crop.width) * 100}%`;
   image.style.height = `${(natural.height / crop.height) * 100}%`;

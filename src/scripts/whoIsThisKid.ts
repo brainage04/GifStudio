@@ -24,6 +24,8 @@ import {
   appBase,
   bindDropzone,
   createRenderer,
+  disableDownloadControl,
+  enableDownload,
   errorMessage,
   fetchRemoteFile,
   flashDropzone,
@@ -33,7 +35,6 @@ import {
   requireElement,
 } from './shared';
 
-// JSON imports widen tuples to arrays; build_template.py writes exactly this shape.
 const template = templateJson as WhoIsThisKidTemplate;
 
 const dropzone = requireElement('picture-dropzone', HTMLDivElement);
@@ -63,9 +64,7 @@ const { renderer, resetLog, logDetail } = createRenderer();
 const frameBytes = template.width * template.height * 3;
 const templateSize = { width: template.width, height: template.height };
 const queueImageLoadingSync = manageImageLoading([previewImage, stageBase, stagePicture, resultImage]);
-/** What the Result panel shows before the first render, and again when a picture cannot be used. */
 const resultPlaceholder = resultImage.getAttribute('src') ?? '';
-// The editor shows one frame; the picture's box there maps to a placement relative to that frame's face.
 const [editorFaceX, editorFaceY, editorFace] = template.frames[template.editor.frame]?.face ?? [0, 0, 1];
 
 let pictureFile: File | null = null;
@@ -74,20 +73,16 @@ let resultUrl: string | null = null;
 let renderTimer: number | null = null;
 let renderController: AbortController | null = null;
 let renderSequence = 0;
-/** Each new picture choice bumps this and aborts the pending URL fetch; only the latest may apply. */
 let pictureRequest = 0;
 let pictureFetch: AbortController | null = null;
 let templatePixels: Promise<TemplatePixels> | null = null;
 let glyphSet: Promise<GlyphSet> | null = null;
-/** The captions for the last word drawn; their text layers are reused until the word changes. */
 let captions: { word: string; value: Captions } | null = null;
 let decodedPicture: { file: File; image: ImageData } | null = null;
 let preparedPicture: { key: string; file: File; value: Picture; spriteCache: SpriteCache } | null = null;
 let pictureSize = { width: 0, height: 0 };
-/** The part of the picture that is used: a square in its natural pixels, centred until the reader crops. */
 let pictureCrop: Box = { x: 0, y: 0, width: 0, height: 0 };
 
-/** The render whose progress the status line shows; other messages (errors, fetches) have no owner. */
 let statusOwner: AbortController | null = null;
 
 const setStatus = (message: string, owner: AbortController | null = null) => {
@@ -96,7 +91,6 @@ const setStatus = (message: string, owner: AbortController | null = null) => {
   statusOwner = message ? owner : null;
 };
 
-/** Run an FFmpeg step; a failure message ends with FFmpeg's last log line. */
 const ffmpegStep = async <Result>(step: () => Promise<Result>, signal?: AbortSignal) => {
   resetLog();
   try {
@@ -107,7 +101,6 @@ const ffmpegStep = async <Result>(step: () => Promise<Result>, signal?: AbortSig
   }
 };
 
-/** Decode one template image to raw pixels with FFmpeg, so they match what the build script read. */
 const decodeAsset = async (file: string, pixelFormat: string, expectedBytes: number) => {
   const response = await fetch(assetUrl(file));
   if (!response.ok) {
@@ -128,7 +121,6 @@ const decodeAsset = async (file: string, pixelFormat: string, expectedBytes: num
   return pixels;
 };
 
-/** Decoded once per page and shared by every render; a failed load is retried by the next render. */
 const loadTemplatePixels = () => {
   templatePixels ??= (async () => {
     const [patchesWidth, patchesHeight] = template.patches.size;
@@ -143,7 +135,6 @@ const loadTemplatePixels = () => {
   return templatePixels;
 };
 
-/** The caption font, fetched once when the page opens; a failed load is retried by the next render. */
 const loadGlyphs = () => {
   glyphSet ??= (async () => {
     const response = await fetch(assetUrl(template.glyphs));
@@ -178,7 +169,6 @@ const wordMessage = (problem: WordProblem, word: string) => {
   }
 };
 
-/** The picture's first frame as RGBA, upright per its EXIF orientation. */
 const readPicture = async (file: File) => {
   if (decodedPicture?.file === file) {
     return decodedPicture.image;
@@ -219,7 +209,6 @@ const placementValues = (): PicturePlacement => ({
   offsetY: Number(offsetYInput.value) / 100,
 });
 
-/** The picture's box on the editor frame, as `pastePicture` places it (before its pixel rounding). */
 const placementBox = ({ scale, offsetX, offsetY }: PicturePlacement): Box => {
   const width = editorFace * scale;
   const height = (width * pictureCrop.height) / (pictureCrop.width || 1);
@@ -233,7 +222,6 @@ const placementBox = ({ scale, offsetX, offsetY }: PicturePlacement): Box => {
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
-/** Write the placement a dragged box stands for into the inputs, within their limits. */
 const setPlacementFromBox = (box: Box) => {
   const scale = clamp(box.width / editorFace, 0.5, 4);
   const offsetX = (box.x + box.width / 2 - editorFaceX) / editorFace;
@@ -252,7 +240,6 @@ const syncPlacement = () => {
   showCrop(stagePicture, pictureCrop, pictureSize);
 };
 
-/** Clip the editor's picture the way the render will mask it (auto needs the picture's pixels). */
 const syncPreviewShape = async () => {
   const file = pictureFile;
   const selected = pictureShapes.find((value) => value === shapeSelect.value) ?? 'auto';
@@ -262,7 +249,7 @@ const syncPreviewShape = async () => {
       const image = await readPicture(file);
       shape = resolvePictureShape(image.data, image.width, image.height, roundedCrop(), 'auto');
     } catch {
-      return; // the render reports undecodable pictures
+      return;
     }
   }
   if (file === pictureFile) {
@@ -276,7 +263,6 @@ const placementEditor = createBoxEditor({
   space: () => templateSize,
   current: () => placementBox(placementValues()),
   resizeOptions: () => ({
-    // Width follows Size; the height comes with it in the crop's proportions.
     limits: { minWidth: editorFace * 0.5, minHeight: 1, maxWidth: editorFace * 4, maxHeight: Infinity },
     aspect: pictureCrop.width / pictureCrop.height,
   }),
@@ -321,7 +307,6 @@ const cropEditor = createBoxEditor({
   enabled: () => Boolean(pictureSize.width),
 });
 
-/** A drag will render once it ends; a render still running would only compete with it for the main thread. */
 function stopRenderForDrag() {
   cancelRender();
   if (statusOwner) {
@@ -329,15 +314,8 @@ function stopRenderForDrag() {
   }
 }
 
-/** Disable the download while a new result is pending; the old one stays on screen until replaced. */
-const disableDownload = () => {
-  downloadLink.removeAttribute('href');
-  downloadButton.disabled = true;
-  downloadButton.classList.add('disabled');
-  downloadButton.setAttribute('aria-disabled', 'true');
-};
+const disableDownload = () => disableDownloadControl(downloadLink, downloadButton);
 
-/** Back to the placeholder: the shown result was made from a picture that is no longer chosen. */
 const resetResult = () => {
   disableDownload();
   resultImage.src = resultPlaceholder;
@@ -355,14 +333,9 @@ const showResult = (gif: Blob, filename: string) => {
   if (previous) {
     URL.revokeObjectURL(previous);
   }
-  downloadLink.href = resultUrl;
-  downloadLink.download = filename;
-  downloadButton.disabled = false;
-  downloadButton.classList.remove('disabled');
-  downloadButton.removeAttribute('aria-disabled');
+  enableDownload(downloadLink, downloadButton, resultUrl, filename);
 };
 
-/** Drop any pending or running render; a superseded render can no longer write status or results. */
 const cancelRender = () => {
   if (renderTimer) {
     window.clearTimeout(renderTimer);
@@ -391,12 +364,8 @@ const render = async () => {
 
   const controller = new AbortController();
   renderController = controller;
-  // Every path that supersedes this render aborts it, so `signal.aborted` is its identity check.
   const { signal } = controller;
   const id = ++renderSequence;
-  // The render takes over the status line as it starts. A message something else writes while it
-  // runs (a failed URL fetch, an unreadable file) stays up: progress and the final clear only touch
-  // the line while it still shows this render's own message.
   setStatus('Loading browser renderer...', controller);
   const progress = (message: string) => {
     if (statusOwner === controller) {
@@ -438,7 +407,6 @@ const render = async () => {
     for (let index = 0; index < template.frames.length; index += 1) {
       if (index % 4 === 0) {
         progress(`Compositing frame ${index + 1} of ${template.frames.length}...`);
-        // Yield for paint and input without chaining nested timers.
         const { promise, resolve } = Promise.withResolvers<void>();
         port1.onmessage = () => resolve();
         port2.postMessage(null);
@@ -503,7 +471,6 @@ const scheduleRender = (delay = 250) => {
   }, delay);
 };
 
-/** Start a new picture choice: abort a pending URL load; only the returned request may apply. */
 const supersede = () => {
   pictureFetch?.abort();
   pictureFetch = null;
@@ -513,7 +480,6 @@ const supersede = () => {
 };
 
 const setPicture = (file: File, label?: string) => {
-  // The shown result belongs to the previous picture: nothing may download it from now on.
   cancelRender();
   disableDownload();
   pictureFile = file;
@@ -524,7 +490,6 @@ const setPicture = (file: File, label?: string) => {
   previewImage.src = previewUrl;
   stagePicture.src = previewUrl;
   const text = label ?? `${file.name} • ${Math.round(file.size / 1024)} KB`;
-  // A polite live region: rewriting identical text would announce it again.
   if (selectedFile.textContent !== text) {
     selectedFile.textContent = text;
   }
@@ -577,7 +542,6 @@ const loadFromUrl = async () => {
 };
 
 const loadDefaultPicture = async () => {
-  // A picture the reader picks while this loads wins; only an untouched page gets the default.
   const request = pictureRequest;
   try {
     const response = await fetch(`${appBase}pfp.webp`);
@@ -615,7 +579,6 @@ previewImage.addEventListener('error', () => {
   resetResult();
   setStatus('That picture could not be decoded by this browser.');
 });
-// A new picture is measured, centre-cropped and rendered once its preview has loaded.
 previewImage.addEventListener('load', () => {
   if (!pictureFile) {
     return;
@@ -655,6 +618,5 @@ window.addEventListener('beforeunload', () => {
   }
 });
 
-// The caption font is small; fetching it now lets the first render check the word at once.
 void loadGlyphs().catch(() => {});
 loadDefaultPicture();

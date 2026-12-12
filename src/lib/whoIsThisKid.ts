@@ -10,19 +10,6 @@ import {
 } from './pixelOps';
 import type { GlyphSet, TextLayer } from './textLayer';
 
-/**
- * Remakes who_is_this_kid.gif with a picture over the kid's face and "KID" swapped for any word, the
- * way tools/who-is-this-kid/who_is_this.py does.
- *
- * tools/who-is-this-kid/build_template.py did everything that depends on neither the picture nor the
- * word: it tracked the face, painted "KID" out (`patch`), fitted the end-of-clip colour regrade, and
- * measured each caption frame. Per frame this module draws, in the script's order: source frame,
- * patch, picture, the caption pixels restored over the picture, then the word with its glow (and the
- * '?' or the copied '*'). Arithmetic follows the script, including NumPy's float32/float64 types and
- * `astype(np.uint8)` truncation.
- */
-
-/** A crop stored in a sheet image at `(0, sheetY)` that belongs at `(x, y)` in the frame. */
 export interface SheetCrop {
   x: number;
   y: number;
@@ -31,14 +18,12 @@ export interface SheetCrop {
   sheetY: number;
 }
 
-/** "WHO IS THIS KID?" fading in: how far the word and the '?' have faded in (1 = fully). */
 export interface QuestionCaption {
   kind: 'question';
   wordAlpha: number;
   markAlpha: number;
 }
 
-/** "*RANDOM KID*" zooming in: its measured extent, red strength, baseline row and colour (RGB). */
 export interface LabelCaption {
   kind: 'label';
   left: number;
@@ -49,9 +34,7 @@ export interface LabelCaption {
 }
 
 export interface TemplateFrame {
-  /** Smoothed face box: centre x, centre y, width. */
   face?: [number, number, number];
-  /** Per RGB channel `[gain, offset]` applied to the picture to follow the clip's white flash and regrade. */
   regrade?: [number, number][];
   patch?: SheetCrop;
   caption?: QuestionCaption | LabelCaption;
@@ -63,16 +46,12 @@ export interface WhoIsThisKidTemplate {
   fps: number;
   source: string;
   patches: { file: string; size: [number, number] };
-  /** The glyph data file (see textLayer.ts). */
   glyphs: string;
-  /** Where "*RANDOM KID*" sits in its final frame, which the zooming frames are mapped against. */
   label: { referenceLeft: number; referenceRight: number; referenceBaseline: number };
-  /** The frame the page places the picture on (its still is src/assets/who-is-this-kid/editor-frame.jpg). */
   editor: { frame: number };
   frames: TemplateFrame[];
 }
 
-/** The template's images decoded: every source frame as RGB and `patches` as RGB. */
 export interface TemplatePixels {
   frames: Uint8Array;
   patches: Uint8Array;
@@ -81,7 +60,6 @@ export interface TemplatePixels {
 export const pictureShapes = ['auto', 'circle', 'square', 'alpha'] as const;
 export type PictureShape = (typeof pictureShapes)[number];
 
-/** The picture ready to paste: RGB bytes and a 0-1 paste mask, both `width` x `height`. */
 export interface Picture {
   width: number;
   height: number;
@@ -89,7 +67,6 @@ export interface Picture {
   mask: Float32Array;
 }
 
-/** The part of the picture that is used, in the picture's whole pixels. */
 export interface PictureCrop {
   x: number;
   y: number;
@@ -99,41 +76,30 @@ export interface PictureCrop {
 
 export interface PictureOptions {
   crop: PictureCrop;
-  /** auto: the picture's own transparency if it has any, else a feathered circle (an ellipse for a rectangle). */
   shape: PictureShape;
-  /** Pictures wider than this are shrunk to it first; see `pictureSizeLimit`. */
   maxSize: number;
 }
 
-/** Where the picture goes relative to the tracked face, in face widths. */
 export interface PicturePlacement {
-  /** Picture width; 1.6 covers the face with some margin, as the original script did. */
   scale: number;
   offsetX: number;
   offsetY: number;
 }
 
-/** The largest centred square: the original script's crop. */
 export const centeredCrop = (width: number, height: number): PictureCrop => {
   const size = Math.min(width, height);
   return { x: Math.floor((width - size) / 2), y: Math.floor((height - size) / 2), width: size, height: size };
 };
 
-/**
- * The widest picture worth keeping for a paste `scale`: four times the widest pasted picture. Shrinking
- * a phone photo to it first keeps each frame's resize and the edge feathering fast without visibly
- * changing the result.
- */
 export const pictureSizeLimit = (template: WhoIsThisKidTemplate, scale: number) =>
   4 * Math.max(...template.frames.map((frame) => (frame.face ? Math.trunc(frame.face[2] * scale) : 0)));
 
-// 252 / 255 = 0.9882 < 0.99 <= 253 / 255 = 0.9922, matching Pillow's `< 0.99` check on uint8 alpha.
+// 252/255 < 0.99 <= 253/255, matching Pillow's < 0.99 check on uint8 alpha.
 const ALPHA_OPAQUE_BYTE = 253;
 const ALPHA_AUTO_SHARE = 0.02;
 const MAX_BYTE = 255;
 const ELLIPSE_SCAN_MARGIN = 2;
 
-/** What `auto` means for this crop: the picture's own transparency if over 2% of it is see-through. */
 export const resolvePictureShape = (
   rgba: Uint8Array | Uint8ClampedArray,
   width: number,
@@ -151,7 +117,6 @@ export const resolvePictureShape = (
   const colEnd = Math.min(crop.x + crop.width, width);
   const insideRows = Math.max(0, rowEnd - rowStart);
   const insideCols = Math.max(0, colEnd - colStart);
-  // Past the image edge counts as transparent, as Pillow's crop pads it.
   let translucent = total - insideRows * insideCols;
   const earlyThreshold = total * ALPHA_AUTO_SHARE + 1;
   if (translucent > earlyThreshold) {
@@ -171,10 +136,6 @@ export const resolvePictureShape = (
   return translucent / total > ALPHA_AUTO_SHARE ? 'alpha' : 'circle';
 };
 
-/**
- * The original script's `load_pfp`, from RGBA pixels (EXIF rotation already applied by the browser).
- * The script only took squares; a rectangular crop gets the ellipse that its circle stretches to.
- */
 export const preparePicture = (
   rgba: Uint8Array | Uint8ClampedArray,
   width: number,
@@ -184,7 +145,6 @@ export const preparePicture = (
   const cropWidth = Math.max(1, crop.width);
   const cropHeight = Math.max(1, crop.height);
 
-  // Like Pillow's crop, anything past the image edge is transparent black.
   let rgb = new Uint8Array(cropWidth * cropHeight * 3);
   let alpha = new Float32Array(cropWidth * cropHeight);
   const yStart = Math.max(0, -crop.y);
@@ -239,7 +199,6 @@ export const preparePicture = (
     return { width: outWidth, height: outHeight, rgb, mask: alpha };
   }
 
-  // A shrunk picture gets the circle and feather the full-size crop would have had, scaled down.
   const factor = outWidth / cropWidth;
   const side = Math.min(cropWidth, cropHeight);
   const rowStarts = new Int32Array(outHeight);
@@ -263,7 +222,6 @@ export const preparePicture = (
         const halfSpan = Math.sqrt(1 - dy2) * absRadiusX;
         let left = Math.max(0, Math.floor(centerX - halfSpan) - ELLIPSE_SCAN_MARGIN);
         let right = Math.min(outWidth, Math.ceil(centerX + halfSpan) + ELLIPSE_SCAN_MARGIN);
-        // Refine bounds with the exact ellipse predicate so every boundary pixel matches cv2.circle.
         while (left < right) {
           const dx = (left - centerX) / radiusX;
           if (dx * dx + dy2 <= 1) break;
@@ -288,10 +246,8 @@ export const preparePicture = (
 
 const f32 = Math.fround;
 
-/** `np.clip(value, 0, 255).astype(np.uint8)`. */
 const toByte = (value: number) => (value <= 0 ? 0 : value >= MAX_BYTE ? MAX_BYTE : value | 0);
 
-/** Copy a sheet crop's RGB pixels into the frame. */
 const drawCrop = (frame: Uint8Array, frameWidth: number, sheet: Uint8Array, sheetWidth: number, crop: SheetCrop) => {
   for (let y = 0; y < crop.height; y += 1) {
     const from = (crop.sheetY + y) * sheetWidth * 3;
@@ -309,7 +265,6 @@ const BYTES_PER_SPRITE_PIXEL = 7;
 const MAX_CACHED_SPRITE_BYTES = 16 * 1024 * 1024;
 const MAX_SINGLE_SPRITE_BYTES = 4 * 1024 * 1024;
 
-/** Caller-owned cache of resized sprites for an immutable `Picture`, bounded by count and bytes. */
 export interface SpriteCache {
   get: (picture: Picture, spriteWidth: number, spriteHeight: number) => ResizedSprite;
 }
@@ -348,7 +303,6 @@ export const createSpriteCache = (): SpriteCache => {
   };
 };
 
-/** The original script's `paste_face`, moved by the placement's offsets, with the template's regrade. */
 const pastePicture = (
   frame: Uint8Array,
   width: number,
@@ -360,7 +314,6 @@ const pastePicture = (
   spriteCache?: SpriteCache,
 ) => {
   const [cx, cy, s] = face;
-  // The picture's width follows the face; its height keeps the crop's proportions.
   const spriteWidth = Math.max(4, Math.trunc(s * scale));
   const spriteHeight = Math.max(4, Math.trunc((s * scale * picture.height) / picture.width));
   const x0 = roundHalfEven(cx + offsetX * s - spriteWidth / 2);
@@ -380,7 +333,6 @@ const pastePicture = (
       };
 
   if (regrade) {
-    // spr[..., c] * float(gain) + float(offset) on a float32 array: both scalars become float32.
     const g0 = f32(regrade[0]?.[0] ?? 1);
     const o0 = f32(regrade[0]?.[1] ?? 0);
     const g1 = f32(regrade[1]?.[0] ?? 1);
@@ -437,10 +389,6 @@ const pastePicture = (
   }
 };
 
-/**
- * The script's `composite(img, alpha, color)`. NumPy keeps `alpha` in float32 unless the script
- * multiplied it by a NumPy float64 scalar. Passing `scale` fuses that float64 multiply in place.
- */
 const composite = (frame: Uint8Array, width: number, alpha: Field, color: readonly number[], scale?: number) => {
   const { width: fieldWidth, height: fieldHeight, x: fieldX, y: fieldY, data } = alpha;
   if (fieldWidth <= 0 || fieldHeight <= 0 || scale === 0) {
@@ -485,7 +433,6 @@ const composite = (frame: Uint8Array, width: number, alpha: Field, color: readon
   }
 };
 
-/** Scale a freshly allocated float32 field by a Python float scalar in place. */
 const scalePythonFloatInPlace = (field: Field, scalar: number): Field => {
   const s = f32(scalar);
   const { data } = field;
@@ -495,7 +442,6 @@ const scalePythonFloatInPlace = (field: Field, scalar: number): Field => {
   return field;
 };
 
-/** Scale a freshly allocated float32 field by a Python float scalar and clamp to `[0, 1]` in place. */
 const scaleAndClip01InPlace = (field: Field, scalar: number): Field => {
   const s = f32(scalar);
   const { data } = field;
@@ -506,11 +452,9 @@ const scaleAndClip01InPlace = (field: Field, scalar: number): Field => {
   return field;
 };
 
-/** The script's `glow(alpha, grow, blur)`: dilate, then blur. */
 const glow = (field: Field, grow: number, sigma: number, width: number, height: number) =>
   blurField(dilateField(field, grow, width, height), sigma, width, height);
 
-/** Build a tightly cropped 0/1 field from matching `(x, y)` coordinates collected in `xs` and `ys`. */
 const tightMaskField = (
   xs: Int32Array,
   ys: Int32Array,
@@ -532,7 +476,6 @@ const tightMaskField = (
   return { x: minX, y: minY, width: fieldWidth, height: fieldHeight, data };
 };
 
-/** `img = np.clip(img * (1 - rmf) + orig * rmf, 0, 255)` with the script's feathered restore mask. */
 const restoreCaption = (frame: Uint8Array, source: Uint8Array, width: number, height: number, restore: Field) => {
   if (restore.width <= 0 || restore.height <= 0) {
     return;
@@ -555,7 +498,6 @@ const restoreCaption = (frame: Uint8Array, source: Uint8Array, width: number, he
   }
 };
 
-// who_is_this.py's caption constants, RGB.
 const QUESTION_BOX: [number, number, number, number] = [0, 272, 293, 316];
 const QUESTION_GLOW: [number, number, number] = [75, 0, 70];
 const QUESTION_WORD: [number, number, number] = [215, 4, 215];
@@ -565,7 +507,6 @@ const LABEL_GLOW: [number, number, number] = [90, 10, 25];
 const LABEL_ROWS = [118, 166] as const;
 const LABEL_RESTORE_BOTTOM = 245;
 
-/** The zooming caption's mapping from its final frame's x to this frame's (`mp` in the script). */
 const labelGeometry = (template: WhoIsThisKidTemplate, caption: LabelCaption) => {
   const { referenceLeft, referenceRight } = template.label;
   const scale = (caption.right - caption.left) / (referenceRight - referenceLeft);
@@ -577,15 +518,9 @@ const labelGeometry = (template: WhoIsThisKidTemplate, caption: LabelCaption) =>
 export type WordProblem =
   { kind: 'empty' } | { kind: 'unsupported'; characters: string[] } | { kind: 'too-wide' } | { kind: 'no-ink' };
 
-/** The script's `args.word.upper()`, from the word as typed (composed first, so accents stay one character). */
 export const captionWord = (typed: string) => typed.normalize('NFC').trim().toUpperCase();
 
-/**
- * The word drawn into each caption frame. Layers depend only on the word and the frame's caption, so
- * they are computed once per word and shared by every render.
- */
 export interface Captions {
-  /** Why the word cannot be drawn the way the script would draw it, or null. */
   problem: WordProblem | null;
   draw: (frame: Uint8Array, source: Uint8Array, index: number) => void;
 }
@@ -635,7 +570,6 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
       154 + (caption.baseline - template.label.referenceBaseline),
       2 * scale,
     );
-    // (sharp > 0.3).any(0).nonzero()[0].max(): the word's last inked column.
     const threshold = f32(0.3);
     let last = -1;
     for (let column = sharp.alpha.width - 1; column >= 0 && last < 0; column -= 1) {
@@ -671,7 +605,6 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
         if (last < 0) {
           return { kind: 'no-ink' };
         }
-        // The script copies the '*' after the word; it has to fit in the frame too.
         if (sharp.clipped || starX + (starRight - starLeft) > width) {
           return { kind: 'too-wide' };
         }
@@ -682,7 +615,6 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
 
   let cachedQuestion: QuestionEffects | null = null;
   const cachedLabels = new Map<string, LabelEffects>();
-  // Reusable scratch buffers for tight-bbox restore masks across caption frames.
   const maxMaskPixels = Math.max(
     (QUESTION_BOX[2] - QUESTION_BOX[0]) * (QUESTION_BOX[3] - QUESTION_BOX[1]),
     width * LABEL_RESTORE_BOTTOM,
@@ -724,7 +656,6 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
     let cached = cachedLabels.get(key);
     if (!cached) {
       const { map, sharp, starLeft, starRight, starX } = label(caption);
-      // fade = np.clip((strength - 40) / 130.0, 0, 1) is a NumPy float64, so both products are float64.
       const fade = Math.min(Math.max((caption.strength - 40) / 130, 0), 1);
       const blurred = fade < 0.95 ? blurField(sharp.alpha, 0.3 + 2 * (1 - fade), width, height) : sharp.alpha;
       cached = {
@@ -776,7 +707,7 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
       restoreCaption(frame, source, width, height, tightMaskField(xs, ys, count, minX, minY, maxX, maxY));
 
       const effects = getQuestionEffects();
-      // `min(1.0, ratio)` returns Python float 1.0 (float32 maths) for a full fade-in, float64 ratio otherwise.
+      // min(1.0, ratio) gives Python float (float32 maths) at full fade-in, float64 ratio otherwise.
       const wordScale = caption.wordAlpha < 1 ? caption.wordAlpha : undefined;
       const markScale = caption.markAlpha < 1 ? caption.markAlpha : undefined;
       composite(frame, width, effects.glowAlpha, QUESTION_GLOW, wordScale);
@@ -824,7 +755,6 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
     composite(frame, width, effects.glowAlpha, LABEL_GLOW, effects.fade);
     composite(frame, width, effects.textAlpha, caption.color, effects.textScale);
 
-    // The trailing '*': the caption's own leading asterisk, copied after the word.
     const [top, bottom] = LABEL_ROWS;
     const starSpan = starRight - starLeft;
     const starWidth = Math.min(starSpan, width - starX);
@@ -861,10 +791,6 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
   return { problem, draw };
 };
 
-/**
- * Frame `index` of the remake as RGB bytes. When `target` is given, it must have length
- * `width * height * 3` and must not overlap `pixels.frames`'s slice for this frame.
- */
 export const composeFrame = (
   template: WhoIsThisKidTemplate,
   pixels: TemplatePixels,

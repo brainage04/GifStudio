@@ -1,5 +1,4 @@
 import { fetchFile } from '@ffmpeg/util';
-// FFmpeg renders from the original GIF; the page shows Astro's optimised copy of it.
 import defaultBaseSrc from '../assets/base/woman_is_talking.gif?url';
 import { decodeAnimationFrames, frameSequenceInput } from '../lib/decodedFrames';
 import { moveBoxInside, type Box } from '../lib/boxGeometry';
@@ -9,6 +8,8 @@ import {
   appBase,
   bindDropzone,
   createRenderer,
+  disableDownloadControl,
+  enableDownload,
   errorMessage,
   fetchRemoteFile,
   flashDropzone,
@@ -48,7 +49,6 @@ const heightInput = requireElement('height-input', HTMLInputElement);
 
 type Placement = Box;
 
-/** One replaceable source (base or overlay); each new selection supersedes the previous one. */
 type SourceRequests = {
   kind: 'base' | 'overlay';
   latest: number;
@@ -66,7 +66,6 @@ let basePreviewUrl: string | null = null;
 let resultUrl: string | null = null;
 let overlayNaturalWidth = 0;
 let overlayNaturalHeight = 0;
-/** The part of the overlay that is used, in its natural pixels; the whole overlay until cropped. */
 let overlayCrop: Box = { x: 0, y: 0, width: 0, height: 0 };
 let autoRenderTimer: number | null = null;
 let renderController: AbortController | null = null;
@@ -96,7 +95,6 @@ const setStatus = (message: string) => {
 };
 
 const setSelectedFileText = (element: HTMLParagraphElement, text: string) => {
-  // A polite live region: rewriting identical text would announce it again.
   if (element.textContent !== text) {
     element.textContent = text;
   }
@@ -238,11 +236,7 @@ const showResult = (blob: Blob, filename: string) => {
   }
 
   resultUrl = URL.createObjectURL(blob);
-  downloadLink.href = resultUrl;
-  downloadLink.download = filename;
-  downloadButton.disabled = false;
-  downloadButton.classList.remove('disabled');
-  downloadButton.removeAttribute('aria-disabled');
+  enableDownload(downloadLink, downloadButton, resultUrl, filename);
 };
 
 const resetResult = () => {
@@ -251,10 +245,7 @@ const resetResult = () => {
     resultUrl = null;
   }
 
-  downloadLink.removeAttribute('href');
-  downloadButton.disabled = true;
-  downloadButton.classList.add('disabled');
-  downloadButton.setAttribute('aria-disabled', 'true');
+  disableDownloadControl(downloadLink, downloadButton);
 };
 
 const cancelScheduledRender = () => {
@@ -264,7 +255,6 @@ const cancelScheduledRender = () => {
   }
 };
 
-/** Drop any pending or running render; a superseded render can no longer write status or results. */
 const cancelRender = () => {
   cancelScheduledRender();
   renderController?.abort();
@@ -280,7 +270,6 @@ const renderGif = async () => {
   cancelRender();
   const controller = new AbortController();
   renderController = controller;
-  // Every path that supersedes this render aborts it, so `signal.aborted` is its identity check.
   const { signal } = controller;
   const requestId = ++renderSequence;
   resetResult();
@@ -298,7 +287,6 @@ const renderGif = async () => {
       activeBaseFile = new File([await response.blob()], 'woman_is_talking.gif', { type: 'image/gif' });
     }
 
-    // Typed values can be fractional or past the resize limit; FFmpeg gets the same clamped box the editor shows.
     const placement = normalizePlacement(placementValues());
     const [x, y, width, height] = [placement.x, placement.y, placement.width, placement.height].map(Math.round);
     const [cropX, cropY, cropWidth, cropHeight] = [
@@ -312,7 +300,7 @@ const renderGif = async () => {
         ? ''
         : `crop=${cropWidth}:${cropHeight}:${cropX}:${cropY},`;
     const filterGraph = `[1:v]${crop}scale=${width}:${height}[overlay];[0:v][overlay]overlay=${x}:${y},split[gif][palette_src];[palette_src]palettegen[palette];[gif][palette]paletteuse`;
-    // FFmpeg transfers the buffer to its worker, so every FFmpeg call reads the bytes again.
+    // FFmpeg transfers the input buffer to its worker, so re-read bytes per call.
     const overlaySource = async () => ({ name: activeOverlayFile.name, data: await fetchFile(activeOverlayFile) });
 
     let notice = '';
@@ -330,8 +318,6 @@ const renderGif = async () => {
       if (signal.aborted) throw error;
       const failure = `${errorMessage(error, 'Render failed in this browser.')}${ffmpegDetail()}`;
 
-      // FFmpeg's core cannot open every image the browser can (animated WebP, AVIF). Only when the base
-      // itself is what FFmpeg rejected is it worth handing FFmpeg browser-decoded frames instead.
       const baseSource = { name: activeBaseFile.name, data: await fetchFile(activeBaseFile) };
       if (await gifRenderer.decodes(requestId, baseSource, signal)) {
         throw new Error(failure, { cause: error });
@@ -416,7 +402,6 @@ const handleBaseFiles = (files: File[] | FileList | null) => {
   setStatus('');
 };
 
-/** Start a new selection for a source: abort its pending URL load; only the returned request may commit. */
 const supersede = (requests: SourceRequests) => {
   requests.fetch?.abort();
   requests.fetch = null;
@@ -498,7 +483,6 @@ const handlePaste = (event: ClipboardEvent) => {
 const loadOverlayFromUrl = () => loadFromUrl(overlayRequests, (file) => setOverlayFile(file));
 
 const loadDefaultOverlayImage = async () => {
-  // An overlay the reader picks while this loads wins; only an untouched overlay gets the default.
   const request = overlayRequests.latest;
   try {
     const response = await fetch(`${appBase}pfp.webp`);
@@ -539,7 +523,6 @@ const placementEditor = createBoxEditor({
       maxWidth: maxOverlayWidth(),
       maxHeight: maxOverlayHeight(),
     },
-    // Shift keeps the (cropped) overlay's own proportions.
     aspect: shiftKey ? overlayCrop.width / overlayCrop.height : null,
   }),
   move: (start, dx, dy) => ({ ...start, x: start.x + dx, y: start.y + dy }),
@@ -575,7 +558,6 @@ const cropEditor = createBoxEditor({
   enabled: () => Boolean(overlayFile && overlayNaturalWidth),
 });
 
-/** Use `crop` of the overlay; the placed overlay keeps its width and takes the crop's proportions. */
 function setOverlayCrop(crop: Box, done: boolean) {
   const placement = placementValues();
   overlayCrop = crop;
@@ -642,7 +624,6 @@ overlayImage.addEventListener('load', () => {
   queueImageLoadingSync();
 });
 
-// The preview's rendered size is only known once it has loaded.
 overlayPreviewImage.addEventListener('load', () => cropEditor.layout(overlayCrop));
 
 for (const input of [xInput, yInput, widthInput, heightInput]) {
