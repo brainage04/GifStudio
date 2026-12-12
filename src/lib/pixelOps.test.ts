@@ -37,6 +37,15 @@ describe('gaussianBlur', () => {
     const blurred = Array.from(gaussianBlur(src, 7, 6, 0.7));
 
     blurred.forEach((value, i) => expect(value).toBeCloseTo(expected[i] ?? NaN, 5));
+
+    // Tiny subnormal sigma^2 must not overflow reciprocal division to NaN.
+    expect(Array.from(gaussianBlur(Float32Array.of(1), 1, 1, 1e-155))).toEqual([1]);
+
+    // Exact IEEE-754 single-division kernel parity on sigma=3.5 (no extra reciprocal rounding).
+    const pulse = new Float32Array(40);
+    pulse[6] = Math.fround(0.99930721);
+    pulse[7] = 0.546875;
+    expect(gaussianBlur(pulse, 40, 1, 3.5)[20]).toBe(Math.fround(0.00010116234625456855));
   });
 
   it('matches gaussianBlurBinarySpans bit-for-bit on circles, edge-touching spans, squares and 1x1', () => {
@@ -165,13 +174,16 @@ describe('resizeArea', () => {
     expect(same).not.toBe(image);
     expect(Array.from(same)).toEqual(Array.from(image));
 
-    // Exact 2x2 averages landing on halves (0.5 -> 0, 1.5 -> 2, 254.5 -> 254, 255 -> 255).
-    const ties = new Uint8Array([0, 1, 0, 1, 2, 1, 2, 1, 254, 255, 254, 255, 255, 255, 255, 255]);
+    // Identity Float32 resize normalizes -0 to +0 like the accumulation path.
+    expect(Object.is(resizeArea(Float32Array.of(-0), 1, 1, 1, 1, 1)[0], 0)).toBe(true);
+
     // Run a larger resize first so the shared scratch buffer holds non-zero values before the smaller call.
     const big = Uint8Array.from({ length: 40 * 40 * 3 }, (_, i) => (i * 19 + 5) & 255);
     resizeArea(big, 40, 40, 3, 13, 13);
-    expect(Array.from(resizeArea(ties, 4, 4, 1, 2, 2))).toEqual([1, 1, 255, 255]);
+    const rounded = new Uint8Array([0, 1, 0, 1, 2, 1, 2, 1, 254, 255, 254, 255, 255, 255, 255, 255]);
+    expect(Array.from(resizeArea(rounded, 4, 4, 1, 2, 2))).toEqual([1, 1, 255, 255]);
 
+    // Exact 2x2 averages landing on halves (0.5 -> 0, 1.5 -> 2, 254.5 -> 254, 255 -> 255).
     const exactHalves = new Uint8Array([0, 1, 1, 2, 0, 1, 1, 2, 254, 255, 255, 255, 254, 255, 255, 255]);
     expect(Array.from(resizeArea(exactHalves, 4, 4, 1, 2, 2))).toEqual([0, 2, 254, 255]);
   });

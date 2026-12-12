@@ -6,6 +6,7 @@ import {
   centeredCrop,
   composeFrame,
   createCaptions,
+  createSpriteCache,
   pictureShapes,
   pictureSizeLimit,
   preparePicture,
@@ -13,6 +14,7 @@ import {
   type Captions,
   type Picture,
   type PicturePlacement,
+  type SpriteCache,
   type TemplatePixels,
   type WhoIsThisKidTemplate,
   type WordProblem,
@@ -80,7 +82,7 @@ let glyphSet: Promise<GlyphSet> | null = null;
 /** The captions for the last word drawn; their text layers are reused until the word changes. */
 let captions: { word: string; value: Captions } | null = null;
 let decodedPicture: { file: File; image: ImageData } | null = null;
-let preparedPicture: { key: string; file: File; value: Picture } | null = null;
+let preparedPicture: { key: string; file: File; value: Picture; spriteCache: SpriteCache } | null = null;
 let pictureSize = { width: 0, height: 0 };
 /** The part of the picture that is used: a square in its natural pixels, centred until the reader crops. */
 let pictureCrop: Box = { x: 0, y: 0, width: 0, height: 0 };
@@ -422,11 +424,14 @@ const render = async () => {
     const maxSize = pictureSizeLimit(template, placement.scale);
     const pictureKey = `${crop.x}|${crop.y}|${crop.width}|${crop.height}|${shape}|${maxSize}`;
     let picture: Picture;
+    let spriteCache: SpriteCache;
     if (preparedPicture?.file === file && preparedPicture.key === pictureKey) {
       picture = preparedPicture.value;
+      spriteCache = preparedPicture.spriteCache;
     } else {
       picture = preparePicture(image.data, image.width, image.height, { crop, shape, maxSize });
-      preparedPicture = { key: pictureKey, file, value: picture };
+      spriteCache = createSpriteCache();
+      preparedPicture = { key: pictureKey, file, value: picture, spriteCache };
     }
     const frames = new Uint8Array(frameBytes * template.frames.length);
     for (let index = 0; index < template.frames.length; index += 1) {
@@ -442,6 +447,7 @@ const render = async () => {
         placement,
         captions: wordCaptions,
         target: frames.subarray(index * frameBytes, (index + 1) * frameBytes),
+        spriteCache,
       });
     }
 

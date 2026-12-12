@@ -252,14 +252,15 @@ export const preparePicture = (
     const centerY = Math.floor(cropHeight / 2) * factor;
     const radiusX = (Math.floor(cropWidth / 2) - margin) * factor;
     const radiusY = (Math.floor(cropHeight / 2) - margin) * factor;
-    if (radiusX > 0 && radiusY > 0) {
+    if (radiusX !== 0 && radiusY !== 0) {
+      const absRadiusX = Math.abs(radiusX);
       for (let y = 0; y < outHeight; y += 1) {
         const dy = (y - centerY) / radiusY;
         const dy2 = dy * dy;
         if (dy2 > 1) {
           continue;
         }
-        const halfSpan = Math.sqrt(1 - dy2) * radiusX;
+        const halfSpan = Math.sqrt(1 - dy2) * absRadiusX;
         let left = Math.max(0, Math.floor(centerX - halfSpan) - ELLIPSE_SCAN_MARGIN);
         let right = Math.min(outWidth, Math.ceil(centerX + halfSpan) + ELLIPSE_SCAN_MARGIN);
         // Refine bounds with the exact ellipse predicate so every boundary pixel matches cv2.circle.
@@ -304,27 +305,47 @@ interface ResizedSprite {
 }
 
 const MAX_CACHED_SPRITES = 32;
-const spriteCache = new WeakMap<Picture, Map<string, ResizedSprite>>();
+const BYTES_PER_SPRITE_PIXEL = 7;
+const MAX_CACHED_SPRITE_BYTES = 16 * 1024 * 1024;
+const MAX_SINGLE_SPRITE_BYTES = 4 * 1024 * 1024;
 
-const getResizedSprite = (picture: Picture, spriteWidth: number, spriteHeight: number): ResizedSprite => {
-  let cache = spriteCache.get(picture);
-  if (!cache) {
-    cache = new Map();
-    spriteCache.set(picture, cache);
-  }
-  const key = `${spriteWidth}x${spriteHeight}`;
-  let cached = cache.get(key);
-  if (!cached) {
-    if (cache.size >= MAX_CACHED_SPRITES) {
-      cache.clear();
-    }
-    cached = {
-      sprite: resizeArea(picture.rgb, picture.width, picture.height, 3, spriteWidth, spriteHeight),
-      mask: resizeArea(picture.mask, picture.width, picture.height, 1, spriteWidth, spriteHeight),
-    };
-    cache.set(key, cached);
-  }
-  return cached;
+/** Caller-owned cache of resized sprites for an immutable `Picture`, bounded by count and bytes. */
+export interface SpriteCache {
+  get: (picture: Picture, spriteWidth: number, spriteHeight: number) => ResizedSprite;
+}
+
+export const createSpriteCache = (): SpriteCache => {
+  const entries = new Map<string, ResizedSprite>();
+  let cachedBytes = 0;
+  let owner: Picture | null = null;
+  return {
+    get(picture, spriteWidth, spriteHeight) {
+      if (owner !== picture) {
+        entries.clear();
+        cachedBytes = 0;
+        owner = picture;
+      }
+      const key = `${spriteWidth}x${spriteHeight}`;
+      const existing = entries.get(key);
+      if (existing) {
+        return existing;
+      }
+      const resized: ResizedSprite = {
+        sprite: resizeArea(picture.rgb, picture.width, picture.height, 3, spriteWidth, spriteHeight),
+        mask: resizeArea(picture.mask, picture.width, picture.height, 1, spriteWidth, spriteHeight),
+      };
+      const spriteBytes = spriteWidth * spriteHeight * BYTES_PER_SPRITE_PIXEL;
+      if (spriteBytes <= MAX_SINGLE_SPRITE_BYTES) {
+        if (entries.size >= MAX_CACHED_SPRITES || cachedBytes + spriteBytes > MAX_CACHED_SPRITE_BYTES) {
+          entries.clear();
+          cachedBytes = 0;
+        }
+        entries.set(key, resized);
+        cachedBytes += spriteBytes;
+      }
+      return resized;
+    },
+  };
 };
 
 /** The original script's `paste_face`, moved by the placement's offsets, with the template's regrade. */
@@ -336,6 +357,7 @@ const pastePicture = (
   face: [number, number, number],
   regrade: [number, number][] | undefined,
   { scale, offsetX, offsetY }: PicturePlacement,
+  spriteCache?: SpriteCache,
 ) => {
   const [cx, cy, s] = face;
   // The picture's width follows the face; its height keeps the crop's proportions.
@@ -343,7 +365,6 @@ const pastePicture = (
   const spriteHeight = Math.max(4, Math.trunc((s * scale * picture.height) / picture.width));
   const x0 = roundHalfEven(cx + offsetX * s - spriteWidth / 2);
   const y0 = roundHalfEven(cy + offsetY * s - spriteHeight / 2 - s * 0.08);
-  const { sprite, mask } = getResizedSprite(picture, spriteWidth, spriteHeight);
   const yStart = Math.max(y0, 0);
   const yEnd = Math.min(y0 + spriteHeight, height);
   const xStart = Math.max(x0, 0);
@@ -351,6 +372,12 @@ const pastePicture = (
   if (yStart >= yEnd || xStart >= xEnd) {
     return;
   }
+  const { sprite, mask } = spriteCache
+    ? spriteCache.get(picture, spriteWidth, spriteHeight)
+    : {
+        sprite: resizeArea(picture.rgb, picture.width, picture.height, 3, spriteWidth, spriteHeight),
+        mask: resizeArea(picture.mask, picture.width, picture.height, 1, spriteWidth, spriteHeight),
+      };
 
   if (regrade) {
     // spr[..., c] * float(gain) + float(offset) on a float32 array: both scalars become float32.
@@ -654,7 +681,7 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
   })();
 
   let cachedQuestion: QuestionEffects | null = null;
-  const cachedLabels = new Map<number, LabelEffects>();
+  const cachedLabels = new Map<string, LabelEffects>();
   // Reusable scratch buffers for tight-bbox restore masks across caption frames.
   const maxMaskPixels = Math.max(
     (QUESTION_BOX[2] - QUESTION_BOX[0]) * (QUESTION_BOX[3] - QUESTION_BOX[1]),
@@ -684,8 +711,17 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
     return cachedQuestion;
   };
 
-  const getLabelEffects = (index: number, caption: LabelCaption): LabelEffects => {
-    let cached = cachedLabels.get(index);
+  const getLabelEffects = (caption: LabelCaption): LabelEffects => {
+    const key = [
+      caption.left,
+      caption.right,
+      caption.baseline,
+      caption.strength,
+      template.label.referenceLeft,
+      template.label.referenceRight,
+      template.label.referenceBaseline,
+    ].join('|');
+    let cached = cachedLabels.get(key);
     if (!cached) {
       const { map, sharp, starLeft, starRight, starX } = label(caption);
       // fade = np.clip((strength - 40) / 130.0, 0, 1) is a NumPy float64, so both products are float64.
@@ -701,7 +737,7 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
         textAlpha: blurred,
         textScale: fade < 0.95 ? 0.55 + 0.45 * fade : undefined,
       };
-      cachedLabels.set(index, cached);
+      cachedLabels.set(key, cached);
     }
     return cached;
   };
@@ -750,7 +786,7 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
       return;
     }
 
-    const effects = getLabelEffects(index, caption);
+    const effects = getLabelEffects(caption);
     const { map, starLeft, starRight, starX } = effects;
     const cutLeft = Math.trunc(map(240));
     const cutRight = Math.trunc(map(316)) + 2;
@@ -825,13 +861,21 @@ export const createCaptions = (template: WhoIsThisKidTemplate, glyphs: GlyphSet,
   return { problem, draw };
 };
 
-/** Frame `index` of the remake as RGB bytes, optionally writing into `target`. */
+/**
+ * Frame `index` of the remake as RGB bytes. When `target` is given, it must have length
+ * `width * height * 3` and must not overlap `pixels.frames`'s slice for this frame.
+ */
 export const composeFrame = (
   template: WhoIsThisKidTemplate,
   pixels: TemplatePixels,
   index: number,
   picture: Picture,
-  { placement, captions, target }: { placement: PicturePlacement; captions: Captions; target?: Uint8Array },
+  {
+    placement,
+    captions,
+    target,
+    spriteCache,
+  }: { placement: PicturePlacement; captions: Captions; target?: Uint8Array; spriteCache?: SpriteCache },
 ) => {
   const { width, height } = template;
   const entry = template.frames[index];
@@ -839,6 +883,16 @@ export const composeFrame = (
   const source = pixels.frames.subarray(index * frameBytes, (index + 1) * frameBytes);
   let frame: Uint8Array;
   if (target) {
+    if (target.length !== frameBytes) {
+      throw new RangeError(`Expected target buffer of length ${frameBytes}, got ${target.length}.`);
+    }
+    const overlapsSource =
+      target.buffer === source.buffer &&
+      target.byteOffset < source.byteOffset + source.byteLength &&
+      target.byteOffset + target.byteLength > source.byteOffset;
+    if (overlapsSource) {
+      throw new RangeError('Target buffer must not overlap source frame pixels.');
+    }
     target.set(source);
     frame = target;
   } else {
@@ -851,7 +905,7 @@ export const composeFrame = (
     drawCrop(frame, width, pixels.patches, template.patches.size[0], entry.patch);
   }
   if (entry.face) {
-    pastePicture(frame, width, height, picture, entry.face, entry.regrade, placement);
+    pastePicture(frame, width, height, picture, entry.face, entry.regrade, placement, spriteCache);
   }
   captions.draw(frame, source, index);
   return frame;

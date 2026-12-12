@@ -9,6 +9,7 @@ import {
   centeredCrop,
   composeFrame,
   createCaptions,
+  createSpriteCache,
   pictureSizeLimit,
   preparePicture,
   resolvePictureShape,
@@ -151,16 +152,58 @@ describe('WhoIsThisKid compositor against who_is_this.py', () => {
     expect(problem('e\u0301')).toBeNull();
   });
 
-  it('writes byte-identical frames into an explicit target buffer and detects alpha boundaries', () => {
+  it('writes byte-identical frames into an explicit target buffer, supports sprite caching, and preserves tiny circles', () => {
     const captions = createCaptions(template, glyphs, captionWord('moid'));
     const placement = { scale: 1.6, offsetX: 0, offsetY: 0 };
     const target = new Uint8Array(frameBytes);
+    const spriteCache = createSpriteCache();
     for (const frame of [0, 10, 25, 40]) {
       const allocated = composeFrame(template, pixels, frame, picture, { placement, captions });
-      const returned = composeFrame(template, pixels, frame, picture, { placement, captions, target });
+      const returned = composeFrame(template, pixels, frame, picture, { placement, captions, target, spriteCache });
       expect(returned).toBe(target);
       expect(compare(target, allocated).maxDifference).toBe(0);
     }
+
+    // Invalid or source-overlapping target buffers throw RangeError.
+    expect(() =>
+      composeFrame(template, pixels, 0, picture, { placement, captions, target: new Uint8Array(10) }),
+    ).toThrow(RangeError);
+    expect(() =>
+      composeFrame(template, pixels, 0, picture, {
+        placement,
+        captions,
+        target: pixels.frames.subarray(0, frameBytes),
+      }),
+    ).toThrow(RangeError);
+
+    // Uncached composeFrame reflects in-place Picture mutations.
+    const mutablePic: Picture = {
+      width: picture.width,
+      height: picture.height,
+      rgb: picture.rgb.slice(),
+      mask: picture.mask.slice(),
+    };
+    const faceFrame = template.frames.findIndex((entry) => entry.face);
+    const before = composeFrame(template, pixels, faceFrame, mutablePic, { placement, captions });
+    mutablePic.mask.fill(0);
+    const after = composeFrame(template, pixels, faceFrame, mutablePic, { placement, captions });
+    expect(compare(before, after).maxDifference).toBeGreaterThan(0);
+
+    // Tiny 1-3px opaque circle crops keep non-empty masks, while 4x4 has radius 0.
+    const maskSum = (w: number, h: number) => {
+      const opaque = new Uint8Array(w * h * 4).fill(255);
+      const prepared = preparePicture(opaque, w, h, {
+        crop: { x: 0, y: 0, width: w, height: h },
+        shape: 'circle',
+        maxSize: 100,
+      });
+      return prepared.mask.reduce((sum, value) => sum + value, 0);
+    };
+    expect(maskSum(1, 1)).toBeCloseTo(1, 5);
+    expect(maskSum(2, 2)).toBeCloseTo(3, 5);
+    expect(maskSum(3, 3)).toBeGreaterThan(6);
+    expect(maskSum(3, 10)).toBeGreaterThan(10);
+    expect(maskSum(4, 4)).toBe(0);
 
     // 253/255 >= 0.99 (opaque -> circle), 252/255 < 0.99 (translucent -> alpha when > 2%).
     const rgba = new Uint8Array(10 * 10 * 4).fill(253);

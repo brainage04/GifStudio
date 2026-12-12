@@ -30,14 +30,16 @@ export const roundHalfEven = (value: number) => {
 const f32 = Math.fround;
 const AREA_TAP_EPSILON = 1e-3;
 const MAX_BYTE = 255;
-const MAX_SCRATCH_ELEMENTS = 4 * 1024 * 1024;
+const MAX_SCRATCH_F32 = 2_500_000;
+const MAX_SCRATCH_F64 = 512 * 1024;
+const MAX_SCRATCH_ACC_F64 = 16 * 1024;
 
 let scratchF32 = new Float32Array(0);
 let scratchF64 = new Float64Array(0);
 let scratchAccF64 = new Float64Array(0);
 
 const getScratchF32 = (size: number) => {
-  if (size > MAX_SCRATCH_ELEMENTS) {
+  if (size > MAX_SCRATCH_F32) {
     return new Float32Array(size);
   }
   if (scratchF32.length < size) {
@@ -47,7 +49,7 @@ const getScratchF32 = (size: number) => {
 };
 
 const getScratchF64 = (size: number) => {
-  if (size > MAX_SCRATCH_ELEMENTS) {
+  if (size > MAX_SCRATCH_F64) {
     return new Float64Array(size);
   }
   if (scratchF64.length < size) {
@@ -57,7 +59,7 @@ const getScratchF64 = (size: number) => {
 };
 
 const getScratchAccF64 = (size: number) => {
-  if (size > MAX_SCRATCH_ELEMENTS) {
+  if (size > MAX_SCRATCH_ACC_F64) {
     return new Float64Array(size);
   }
   if (scratchAccF64.length < size) {
@@ -91,7 +93,8 @@ const roundHalfEvenByte = (value: number) => {
 
 /**
  * Clamp and round a non-negative finite float32 value with `roundHalfEven` to a byte in `[0, 255]`.
- * Every float32 in `[0, 255)` has at most 24 mantissa bits, so `value + 0.5` is exact in float64.
+ * Every float32 >= 2^-24 has exact `value + 0.5` in float64, covering all half-integer ties.
+ * Smaller non-negative values round `value + 0.5` to `0.5` and return `0`.
  */
 const roundHalfEvenF32Byte = (value: number) => {
   if (value >= MAX_BYTE) {
@@ -122,10 +125,10 @@ const buildGaussianKernel = (sigma: number) => {
   const size = radius * 2 + 1;
   const kernel = new Float64Array(size);
   let total = 0;
-  const invTwoSigmaSq = -0.5 / (sigma * sigma);
+  const sigmaSq = sigma * sigma;
   for (let i = 0; i < size; i += 1) {
     const d = i - radius;
-    const weight = Math.exp(d * d * invTwoSigmaSq);
+    const weight = Math.exp((-0.5 * d * d) / sigmaSq);
     kernel[i] = weight;
     total += weight;
   }
@@ -605,7 +608,15 @@ export function resizeArea(
   outHeight: number,
 ): Uint8Array<ArrayBuffer> | Float32Array<ArrayBuffer> {
   if (width === outWidth && height === outHeight) {
-    return src.slice();
+    if (src instanceof Uint8Array) {
+      return src.slice();
+    }
+    const out = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i += 1) {
+      // Adding +0 normalizes -0 to +0 to match the zero-initialized accumulation path.
+      out[i] = 0 + src[i]!;
+    }
+    return out;
   }
   const shrinking = width >= outWidth && height >= outHeight;
   const xTaps = areaTaps(width, outWidth, shrinking, channels);
