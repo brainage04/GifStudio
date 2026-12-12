@@ -44,6 +44,21 @@ describe('resizeBox', () => {
   it('ignores the aspect ratio on edge handles', () => {
     expect(resizeBox(start, 'e', 50, 0, { limits, aspect: 2 })).toEqual({ x: 100, y: 100, width: 150, height: 50 });
   });
+
+  it('keeps an aspect-locked corner resize inside the contained space when min size conflicts with aspect', () => {
+    const space = { width: 200, height: 160 };
+    const boxLimits = { minWidth: 20, minHeight: 20, maxWidth: 180, maxHeight: 150 };
+    const nearTop = { x: 0, y: 30, width: 120, height: 20 };
+    const resized = resizeBox(nearTop, 'nw', -100, -100, { limits: boxLimits, contain: space, aspect: 0.25 });
+
+    expect(resized.x).toBeGreaterThanOrEqual(0);
+    expect(resized.y).toBeGreaterThanOrEqual(0);
+    expect(resized.x + resized.width).toBeLessThanOrEqual(space.width);
+    expect(resized.y + resized.height).toBeLessThanOrEqual(space.height);
+    expect(resized.width).toBeGreaterThanOrEqual(boxLimits.minWidth);
+    expect(resized.height).toBeGreaterThanOrEqual(boxLimits.minHeight);
+    expect(resized.height).toBeLessThanOrEqual(50);
+  });
 });
 
 describe('moveBoxInside', () => {
