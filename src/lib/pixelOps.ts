@@ -29,7 +29,6 @@ export const roundHalfEven = (value: number) => {
 
 const f32 = Math.fround;
 const AREA_TAP_EPSILON = 1e-3;
-const MAX_BYTE = 255;
 const MAX_SCRATCH_F32 = 2_500_000;
 const MAX_SCRATCH_F64 = 512 * 1024;
 const MAX_SCRATCH_ACC_F64 = 16 * 1024;
@@ -72,39 +71,6 @@ interface Float32Field extends Field {
   data: Float32Array;
 }
 
-/** Clamp and round a finite float64 value with `roundHalfEven` to a byte in `[0, 255]`. */
-const roundHalfEvenByte = (value: number) => {
-  if (value <= 0) {
-    return 0;
-  }
-  if (value >= MAX_BYTE) {
-    return MAX_BYTE;
-  }
-  const floor = value | 0;
-  const fraction = value - floor;
-  if (fraction < 0.5) {
-    return floor;
-  }
-  if (fraction > 0.5) {
-    return floor + 1;
-  }
-  return (floor & 1) === 0 ? floor : floor + 1;
-};
-
-/**
- * Clamp and round a non-negative finite float32 value with `roundHalfEven` to a byte in `[0, 255]`.
- * Every float32 >= 2^-24 has exact `value + 0.5` in float64, covering all half-integer ties.
- * Smaller non-negative values round `value + 0.5` to `0.5` and return `0`.
- */
-const roundHalfEvenF32Byte = (value: number) => {
-  if (value >= MAX_BYTE) {
-    return MAX_BYTE;
-  }
-  const shifted = value + 0.5;
-  const rounded = shifted | 0;
-  return shifted === rounded ? rounded & ~1 : rounded;
-};
-
 /** OpenCV `BORDER_REFLECT_101` (`gfedcb|abcdefgh|gfedcba`), the default border for filtering. */
 const reflect101 = (index: number, length: number) => {
   if (length === 1) {
@@ -138,7 +104,7 @@ const buildGaussianKernel = (sigma: number) => {
   return { radius, size, kernel };
 };
 
-const blurVerticalBand = (
+const blurBand = (
   rows: Float32Array,
   out: Float32Array,
   acc: Float64Array,
@@ -200,49 +166,26 @@ const gaussianBlurRange = (
   const outEndX = width - activeEndX > radius ? activeEndX + radius : width;
   const totalPixels = width * height;
   const rows = getScratchF32(totalPixels);
-  const leftEnd = Math.min(radius, outEndX);
-  const interiorStart = Math.max(outStartX, radius);
-  const interiorEnd = Math.max(interiorStart, Math.min(outEndX, width - radius));
-  const size4 = size & ~3;
-
+  const acc = getScratchAccF64(width);
+  const tapLines = new Int32Array(size);
+  const reflect = outStartX < radius || outEndX + radius > width;
+  const padded = reflect ? new Float32Array(width + 2 * radius) : null;
   for (let y = activeStartY; y < activeEndY; y += 1) {
     const line = y * width;
-    for (let x = outStartX; x < leftEnd; x += 1) {
-      let sum = 0;
-      for (let k = 0; k < size; k += 1) {
-        sum += src[line + reflect101(x + k - radius, width)]! * kernel[k]!;
+    if (padded) {
+      for (let x = -radius; x < width + radius; x += 1) {
+        padded[x + radius] = src[line + reflect101(x, width)]!;
       }
-      rows[line + x] = sum;
     }
-    for (let x = interiorStart; x < interiorEnd; x += 1) {
-      let sum = 0;
-      const base = line + x - radius;
-      let k = 0;
-      for (; k < size4; k += 4) {
-        sum =
-          sum +
-          src[base + k]! * kernel[k]! +
-          src[base + k + 1]! * kernel[k + 1]! +
-          src[base + k + 2]! * kernel[k + 2]! +
-          src[base + k + 3]! * kernel[k + 3]!;
-      }
-      for (; k < size; k += 1) {
-        sum += src[base + k]! * kernel[k]!;
-      }
-      rows[line + x] = sum;
+    // Horizontal taps use shifted copies of the same row. Vertical taps use different rows.
+    const start = padded ? 0 : line - radius;
+    for (let k = 0; k < size; k += 1) {
+      tapLines[k] = start + k;
     }
-    for (let x = interiorEnd; x < outEndX; x += 1) {
-      let sum = 0;
-      for (let k = 0; k < size; k += 1) {
-        sum += src[line + reflect101(x + k - radius, width)]! * kernel[k]!;
-      }
-      rows[line + x] = sum;
-    }
+    blurBand(padded ?? src, rows, acc, tapLines, kernel, size, line, outStartX, outEndX);
   }
 
   const out = new Float32Array(totalPixels);
-  const acc = getScratchAccF64(width);
-  const tapLines = new Int32Array(size);
   const tapWeights = new Float64Array(size);
   for (let y = 0; y < height; y += 1) {
     let tapCount = 0;
@@ -257,7 +200,7 @@ const gaussianBlurRange = (
     if (tapCount === 0) {
       continue;
     }
-    blurVerticalBand(rows, out, acc, tapLines, tapWeights, tapCount, y * width, outStartX, outEndX);
+    blurBand(rows, out, acc, tapLines, tapWeights, tapCount, y * width, outStartX, outEndX);
   }
   return out;
 };
@@ -421,11 +364,11 @@ export const gaussianBlurBinarySpans = (
       }
       const fillStart = Math.max(cStart, nzStart);
       const fillEnd = Math.min(cEnd, nzEnd);
-      blurVerticalBand(rows, out, acc, tapLines, tapWeights, tapCount, outLine, nzStart, fillStart);
+      blurBand(rows, out, acc, tapLines, tapWeights, tapCount, outLine, nzStart, fillStart);
       out.fill(vConst, outLine + fillStart, outLine + fillEnd);
-      blurVerticalBand(rows, out, acc, tapLines, tapWeights, tapCount, outLine, fillEnd, nzEnd);
+      blurBand(rows, out, acc, tapLines, tapWeights, tapCount, outLine, fillEnd, nzEnd);
     } else {
-      blurVerticalBand(rows, out, acc, tapLines, tapWeights, tapCount, outLine, nzStart, nzEnd);
+      blurBand(rows, out, acc, tapLines, tapWeights, tapCount, outLine, nzStart, nzEnd);
     }
   }
   return out;
@@ -634,7 +577,7 @@ export function resizeArea(
   if (shrinking) {
     // float32 maths when shrinking (resizeArea_<T, float>).
     const rowsSize = height * rowStride;
-    const rows = getScratchF32(rowsSize);
+    const rows = getScratchF32(rowsSize + rowStride);
     // In shrinking mode every output column's taps are contiguous source columns starting at xStart[x].
     const xStart = new Int32Array(outWidth);
     for (let x = 0; x < outWidth; x += 1) {
@@ -773,42 +716,32 @@ export function resizeArea(
       }
     }
 
-    if (bytes) {
-      const out = new Uint8Array(size);
-      const acc = new Float32Array(rowStride);
-      for (let y = 0; y < outHeight; y += 1) {
-        acc.fill(0);
-        const tStart = yOffsets[y]!;
-        const tEnd = yOffsets[y + 1]!;
-        for (let t = tStart; t < tEnd; t += 1) {
-          const srcBase = yIndex[t]! * rowStride;
-          const weight = yWeight[t]!;
-          for (let i = 0; i < rowStride; i += 1) {
-            acc[i] = acc[i]! + f32(rows[srcBase + i]! * weight);
-          }
-        }
-        const outBase = y * rowStride;
+    // Uint8ClampedArray rounds half to even: https://tc39.es/ecma262/#sec-touint8clamp
+    const out = bytes ? new Uint8ClampedArray(size) : new Float32Array(size);
+    const acc = rows.subarray(rowsSize, rowsSize + rowStride);
+    for (let y = 0; y < outHeight; y += 1) {
+      acc.fill(0);
+      const end = yOffsets[y + 1]!;
+      let t = yOffsets[y]!;
+      for (; t + 1 < end; t += 2) {
+        const a = yIndex[t]! * rowStride;
+        const b = yIndex[t + 1]! * rowStride;
+        const wa = yWeight[t]!;
+        const wb = yWeight[t + 1]!;
         for (let i = 0; i < rowStride; i += 1) {
-          out[outBase + i] = roundHalfEvenF32Byte(acc[i]!);
+          acc[i] = f32(acc[i]! + f32(rows[a + i]! * wa)) + f32(rows[b + i]! * wb);
         }
       }
-      return out;
-    }
-
-    const out = new Float32Array(size);
-    for (let y = 0; y < outHeight; y += 1) {
-      const outBase = y * rowStride;
-      const tStart = yOffsets[y]!;
-      const tEnd = yOffsets[y + 1]!;
-      for (let t = tStart; t < tEnd; t += 1) {
-        const srcBase = yIndex[t]! * rowStride;
+      if (t < end) {
+        const base = yIndex[t]! * rowStride;
         const weight = yWeight[t]!;
         for (let i = 0; i < rowStride; i += 1) {
-          out[outBase + i] = out[outBase + i]! + f32(rows[srcBase + i]! * weight);
+          acc[i] = acc[i]! + f32(rows[base + i]! * weight);
         }
       }
+      out.set(acc, y * rowStride);
     }
-    return out;
+    return out instanceof Uint8ClampedArray ? new Uint8Array(out.buffer) : out;
   }
 
   // The linear enlarge path stays in float64.
@@ -833,10 +766,10 @@ export function resizeArea(
     }
   }
 
-  const acc = getScratchAccF64(rowStride);
-  const out = bytes ? new Uint8Array(size) : new Float32Array(size);
+  const acc = getScratchAccF64(rowStride).subarray(0, rowStride);
+  const out = bytes ? new Uint8ClampedArray(size) : new Float32Array(size);
   for (let y = 0; y < outHeight; y += 1) {
-    acc.fill(0, 0, rowStride);
+    acc.fill(0);
     const tStart = yOffsets[y]!;
     const tEnd = yOffsets[y + 1]!;
     for (let t = tStart; t < tEnd; t += 1) {
@@ -846,16 +779,7 @@ export function resizeArea(
         acc[i] = acc[i]! + rows[srcBase + i]! * weight;
       }
     }
-    const outBase = y * rowStride;
-    if (bytes) {
-      for (let i = 0; i < rowStride; i += 1) {
-        out[outBase + i] = roundHalfEvenByte(acc[i]!);
-      }
-    } else {
-      for (let i = 0; i < rowStride; i += 1) {
-        out[outBase + i] = acc[i]!;
-      }
-    }
+    out.set(acc, y * rowStride);
   }
-  return out;
+  return out instanceof Uint8ClampedArray ? new Uint8Array(out.buffer) : out;
 }

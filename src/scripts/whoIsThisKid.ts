@@ -404,6 +404,7 @@ const render = async () => {
     }
   };
 
+  const { port1, port2 } = new MessageChannel();
   try {
     const glyphs = await loadGlyphs();
     signal.throwIfAborted();
@@ -437,9 +438,10 @@ const render = async () => {
     for (let index = 0; index < template.frames.length; index += 1) {
       if (index % 4 === 0) {
         progress(`Compositing frame ${index + 1} of ${template.frames.length}...`);
-        // Let the page paint and take input between batches of frames.
+        // Yield for paint and input without chaining nested timers.
         const { promise, resolve } = Promise.withResolvers<void>();
-        window.setTimeout(resolve, 0);
+        port1.onmessage = () => resolve();
+        port2.postMessage(null);
         await promise;
         signal.throwIfAborted();
       }
@@ -482,6 +484,8 @@ const render = async () => {
       setStatus(errorMessage(error, 'Render failed in this browser.'));
     }
   } finally {
+    port1.close();
+    port2.close();
     if (renderController === controller) {
       renderController = null;
     }
