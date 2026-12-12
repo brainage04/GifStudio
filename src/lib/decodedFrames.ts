@@ -19,7 +19,7 @@ export interface DecodedAnimation {
  */
 export const MAX_DECODED_FRAMES = 240;
 const FALLBACK_DURATION_MS = 100;
-const MIN_DURATION_MS = 20;
+export const MIN_DURATION_MS = 20;
 
 /**
  * FFmpeg input for a decoded frame sequence that keeps every frame's own delay.
@@ -64,7 +64,9 @@ export const decodeAnimationFrames = async (file: File, signal?: AbortSignal): P
   }
   signal?.throwIfAborted();
 
-  const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type });
+  const data = await file.arrayBuffer();
+  signal?.throwIfAborted();
+  const decoder = new ImageDecoder({ data, type: file.type });
   try {
     signal?.throwIfAborted();
     await decoder.completed;
@@ -114,8 +116,10 @@ export const decodeAnimationFrames = async (file: File, signal?: AbortSignal): P
         }
         const blob = await canvas.convertToBlob({ type: 'image/png' });
         signal?.throwIfAborted();
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        signal?.throwIfAborted();
         frames.push({
-          data: new Uint8Array(await blob.arrayBuffer()),
+          data: bytes,
           durationMs: Math.max(durationMs || FALLBACK_DURATION_MS, MIN_DURATION_MS),
         });
       }
@@ -125,6 +129,7 @@ export const decodeAnimationFrames = async (file: File, signal?: AbortSignal): P
       frame?.image.close();
     }
   } catch (error) {
+    signal?.throwIfAborted();
     if (signal?.aborted) {
       throw error;
     }

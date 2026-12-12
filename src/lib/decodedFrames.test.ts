@@ -105,4 +105,62 @@ describe('decodeAnimationFrames', () => {
     expect(openFrames).toBe(0);
     expect(openDecoders).toBe(0);
   });
+
+  it('rejects with signal.reason when aborted during the final frame blob read', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('cancelled late', 'AbortError');
+    let openFrames = 0;
+    let openDecoders = 0;
+
+    class SingleFrameDecoder {
+      readonly completed = Promise.resolve();
+      readonly tracks = { ready: Promise.resolve(), selectedTrack: { frameCount: 1 } };
+      static async isTypeSupported() {
+        return true;
+      }
+      constructor() {
+        openDecoders += 1;
+      }
+      async decode() {
+        openFrames += 1;
+        return {
+          image: {
+            displayWidth: 8,
+            displayHeight: 8,
+            codedWidth: 8,
+            codedHeight: 8,
+            duration: 50_000,
+            close() {
+              openFrames -= 1;
+            },
+          },
+        };
+      }
+      close() {
+        openDecoders -= 1;
+      }
+    }
+
+    class AbortingBlobCanvas {
+      getContext() {
+        return { clearRect() {}, drawImage() {} };
+      }
+      async convertToBlob() {
+        return {
+          async arrayBuffer() {
+            controller.abort(reason);
+            return new Uint8Array([137, 80, 78, 71]).buffer;
+          },
+        } as unknown as Blob;
+      }
+    }
+
+    globalThis.ImageDecoder = SingleFrameDecoder as unknown as typeof ImageDecoder;
+    globalThis.OffscreenCanvas = AbortingBlobCanvas as unknown as typeof OffscreenCanvas;
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'anim.webp', { type: 'image/webp' });
+    await expect(decodeAnimationFrames(file, controller.signal)).rejects.toBe(reason);
+    expect(openFrames).toBe(0);
+    expect(openDecoders).toBe(0);
+  });
 });

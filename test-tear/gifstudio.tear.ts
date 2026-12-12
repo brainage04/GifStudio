@@ -1,15 +1,23 @@
 import { assert, choice, expect, host, test, type Choice } from '@anomaly/tear/mbt';
-import { moveBoxInside, resizeBox, resizeDirections, type Box, type ResizeDirection, type SizeLimits } from '../src/lib/boxGeometry';
+import {
+  moveBoxInside,
+  resizeBox,
+  resizeDirections,
+  type Box,
+  type ResizeDirection,
+  type SizeLimits,
+} from '../src/lib/boxGeometry';
 import { GifRenderer, type FfmpegClient } from '../src/lib/GifRenderer';
-import { decodeAnimationFrames, frameSequenceInput, MAX_DECODED_FRAMES } from '../src/lib/decodedFrames';
+import {
+  decodeAnimationFrames,
+  frameSequenceInput,
+  MAX_DECODED_FRAMES,
+  MIN_DURATION_MS,
+} from '../src/lib/decodedFrames';
 
 const EPS = 1e-6;
 const SPACE = { width: 200, height: 160 };
 const LIMITS: SizeLimits = { minWidth: 20, minHeight: 20, maxWidth: 180, maxHeight: 150 };
-
-// ---------------------------------------------------------------------------
-// 1. Box geometry state machine (resizeBox + moveBoxInside)
-// ---------------------------------------------------------------------------
 
 type BoxAction =
   | { op: 'move'; dx: number; dy: number }
@@ -76,12 +84,11 @@ const boxHost = host<BoxHost, BoxAction, BoxSnapshot, BoxSnapshot>({
   },
 });
 
-export const boxGeometrySuite = test<BoxAction, { steps: number }, { editor: typeof boxHost }>({
+export const boxGeometrySuite = test<BoxAction, undefined, { editor: typeof boxHost }>({
   id: 'gifstudio-box-geometry',
   bug: 'move-escapes-space',
   maxSteps: 20,
   hosts: { editor: boxHost },
-  state: () => ({ steps: 0 }),
   choices(): Choice<BoxAction>[] {
     const actions: Choice<BoxAction>[] = [];
     for (const aspect of [null, 1, 2, 4, 0.25]) {
@@ -147,10 +154,6 @@ export const boxGeometrySuite = test<BoxAction, { steps: number }, { editor: typ
   },
 });
 
-// ---------------------------------------------------------------------------
-// 2. GifRenderer MEMFS & concurrency state machine
-// ---------------------------------------------------------------------------
-
 type RenderAction =
   | { op: 'prepare' }
   | { op: 'armLoadFail' }
@@ -169,6 +172,8 @@ interface RenderReply {
   outputId: number | null;
   expectedId: number | null;
   mode: string;
+  loadFailed: boolean;
+  reachedStage: 'none' | 'write' | 'exec';
 }
 
 interface RenderSnapshot {
@@ -186,7 +191,10 @@ class MemfsRendererHost {
   loadSuccesses = 0;
   pendingLoadFail = false;
   nextId = 1;
-  readonly modes = new Map<number, string>();
+  readonly activeJobs = new Map<
+    number,
+    { mode: string; controller: AbortController; reachedStage: 'none' | 'write' | 'exec' }
+  >();
 
   constructor(plant: boolean) {
     this.plant = plant;
@@ -205,9 +213,16 @@ class MemfsRendererHost {
         opts?.signal?.throwIfAborted();
         const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
         const idMatch = /-(\d+)\./.exec(path);
-        const mode = idMatch ? this.modes.get(Number(idMatch[1])) : undefined;
-        if (mode === 'writeFail' && path.startsWith('overlay-')) {
-          throw new Error('simulated writeFile failure');
+        const job = idMatch ? this.activeJobs.get(Number(idMatch[1])) : undefined;
+        if (job && path.startsWith('overlay-')) {
+          if (job.mode === 'writeFail') {
+            throw new Error('simulated writeFile failure');
+          }
+          if (job.mode === 'abortWrite') {
+            job.reachedStage = 'write';
+            job.controller.abort(new DOMException('mid-write abort', 'AbortError'));
+            opts?.signal?.throwIfAborted();
+          }
         }
         this.memfs.set(path, bytes);
         return true;
@@ -217,29 +232,34 @@ class MemfsRendererHost {
         const output = args.at(-1) ?? '';
         const idMatch = /(?:rendered|probe)-(\d+)\./.exec(args.join(' '));
         const id = idMatch ? Number(idMatch[1]) : 0;
-        const mode = this.modes.get(id);
-        if (mode === 'execFail') {
+        const job = this.activeJobs.get(id);
+        if (job?.mode === 'abortExec') {
+          job.reachedStage = 'exec';
+          job.controller.abort(new DOMException('mid-exec abort', 'AbortError'));
+          opts?.signal?.throwIfAborted();
+        }
+        if (job?.mode === 'execFail') {
           throw new Error('simulated exec crash');
         }
-        if (mode === 'nonzero') {
+        if (job?.mode === 'nonzero') {
           if (output.startsWith('rendered-')) {
             this.memfs.set(output, new Uint8Array());
           }
           return 1;
         }
-        if (mode === 'fail') {
+        if (job?.mode === 'fail') {
           return 1;
         }
         if (output.startsWith('rendered-')) {
-          this.memfs.set(output, mode === 'empty' ? new Uint8Array() : new Uint8Array([71, 73, 70, id & 0xff]));
+          this.memfs.set(output, job?.mode === 'empty' ? new Uint8Array() : new Uint8Array([71, 73, 70, id & 0xff]));
         }
         return 0;
       },
       readFile: async (path, _encoding, opts) => {
         opts?.signal?.throwIfAborted();
         const idMatch = /rendered-(\d+)\./.exec(path);
-        const mode = idMatch ? this.modes.get(Number(idMatch[1])) : undefined;
-        if (mode === 'readFail') {
+        const job = idMatch ? this.activeJobs.get(Number(idMatch[1])) : undefined;
+        if (job?.mode === 'readFail') {
           throw new Error('simulated readFile failure');
         }
         const bytes = this.memfs.get(path);
@@ -262,13 +282,35 @@ class MemfsRendererHost {
       if (this.loadSuccesses === 0) {
         this.pendingLoadFail = true;
       }
-      return { op: 'armLoadFail', ok: true, errorName: null, decoded: null, outputId: null, expectedId: null, mode: 'arm' };
+      return {
+        op: 'armLoadFail',
+        ok: true,
+        errorName: null,
+        decoded: null,
+        outputId: null,
+        expectedId: null,
+        mode: 'arm',
+        loadFailed: false,
+        reachedStage: 'none',
+      };
     }
     if (action.op === 'prepare') {
+      const armedBefore = this.pendingLoadFail;
       try {
         await this.renderer.prepare();
-        return { op: 'prepare', ok: true, errorName: null, decoded: null, outputId: null, expectedId: null, mode: 'prepare' };
+        return {
+          op: 'prepare',
+          ok: true,
+          errorName: null,
+          decoded: null,
+          outputId: null,
+          expectedId: null,
+          mode: 'prepare',
+          loadFailed: false,
+          reachedStage: 'none',
+        };
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         return {
           op: 'prepare',
           ok: false,
@@ -277,22 +319,37 @@ class MemfsRendererHost {
           outputId: null,
           expectedId: null,
           mode: 'prepare',
+          loadFailed: armedBefore || message.includes('simulated wasm load failure'),
+          reachedStage: 'none',
         };
       }
     }
     const id = this.nextId++;
-    this.modes.set(id, action.mode);
     const ac = new AbortController();
+    const job = { mode: action.mode, controller: ac, reachedStage: 'none' as 'none' | 'write' | 'exec' };
+    this.activeJobs.set(id, job);
     if (action.mode === 'abortBefore') {
       ac.abort(new DOMException('aborted', 'AbortError'));
     }
+    const armedBefore = this.pendingLoadFail;
     try {
       if (action.op === 'decodes') {
-        const decoded = await this.renderer.decodes(id, { name: 'clip.webp', data: new Uint8Array([1, 2]) }, ac.signal);
-        return { op: 'decodes', ok: true, errorName: null, decoded, outputId: null, expectedId: id, mode: action.mode };
-      }
-      if (action.mode === 'abortWrite' || action.mode === 'abortExec') {
-        queueMicrotask(() => ac.abort(new DOMException('mid-flight abort', 'AbortError')));
+        const decoded = await this.renderer.decodes(
+          id,
+          { name: 'clip.webp', data: new Uint8Array([1, 2]) },
+          ac.signal,
+        );
+        return {
+          op: 'decodes',
+          ok: true,
+          errorName: null,
+          decoded,
+          outputId: null,
+          expectedId: id,
+          mode: action.mode,
+          loadFailed: false,
+          reachedStage: job.reachedStage,
+        };
       }
       const extraFiles = action.withExtra
         ? [
@@ -314,11 +371,14 @@ class MemfsRendererHost {
         ok: true,
         errorName: null,
         decoded: null,
-        outputId: bytes.length >= 4 ? bytes[3]! : null,
+        outputId: bytes[3] ?? null,
         expectedId: id & 0xff,
         mode: action.mode,
+        loadFailed: false,
+        reachedStage: job.reachedStage,
       };
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       return {
         op: action.op,
         ok: false,
@@ -327,10 +387,28 @@ class MemfsRendererHost {
         outputId: null,
         expectedId: id & 0xff,
         mode: action.mode,
+        loadFailed: armedBefore && message.includes('simulated wasm load failure'),
+        reachedStage: job.reachedStage,
       };
     } finally {
-      this.modes.delete(id);
+      this.activeJobs.delete(id);
     }
+  }
+
+  async runRound(actions: readonly RenderAction[]): Promise<RenderReply[]> {
+    const replies: RenderReply[] = [];
+    const concurrent: RenderAction[] = [];
+    for (const action of actions) {
+      if (action.op === 'armLoadFail') {
+        replies.push(await this.runOne(action));
+      } else {
+        concurrent.push(action);
+      }
+    }
+    if (concurrent.length > 0) {
+      replies.push(...(await Promise.all(concurrent.map((a) => this.runOne(a)))));
+    }
+    return replies;
   }
 
   snapshot(): RenderSnapshot {
@@ -350,21 +428,28 @@ const rendererHost = host<MemfsRendererHost, RenderAction, RenderReply, RenderSn
   act(h, action) {
     return h.runOne(action);
   },
-  async round(h, actions) {
-    return Promise.all(actions.map((action) => h.runOne(action)));
+  round(h, actions) {
+    return h.runRound(actions);
   },
   observe(h) {
     return h.snapshot();
   },
 });
 
-export const gifRendererSuite = test<RenderAction, { loaded: boolean }, { renderer: typeof rendererHost }>({
+interface RendererModel {
+  loaded: boolean;
+  loadFailArmed: boolean;
+  roundSawLoadFail: boolean;
+  lastStep: number;
+}
+
+export const gifRendererSuite = test<RenderAction, RendererModel, { renderer: typeof rendererHost }>({
   id: 'gifstudio-renderer-memfs',
   bug: 'leak-extra-files',
   maxSteps: 18,
   concurrency: 2,
   hosts: { renderer: rendererHost },
-  state: () => ({ loaded: false }),
+  state: () => ({ loaded: false, loadFailArmed: false, roundSawLoadFail: false, lastStep: -1 }),
   choices(): Choice<RenderAction>[] {
     return [
       choice<RenderAction>({ op: 'armLoadFail' }),
@@ -378,7 +463,7 @@ export const gifRendererSuite = test<RenderAction, { loaded: boolean }, { render
       choice<RenderAction>({ op: 'render', mode: 'readFail', withExtra: false }),
       choice<RenderAction>({ op: 'render', mode: 'abortBefore', withExtra: true }),
       choice<RenderAction>({ op: 'render', mode: 'abortWrite', withExtra: true }),
-      choice<RenderAction>({ op: 'render', mode: 'abortExec', withExtra: false }),
+      choice<RenderAction>({ op: 'render', mode: 'abortExec', withExtra: true }),
       choice<RenderAction>({ op: 'decodes', mode: 'ok' }),
       choice<RenderAction>({ op: 'decodes', mode: 'fail' }),
       choice<RenderAction>({ op: 'decodes', mode: 'abortBefore' }),
@@ -387,36 +472,65 @@ export const gifRendererSuite = test<RenderAction, { loaded: boolean }, { render
   act(w, action) {
     w.hosts.renderer.send(action);
   },
-  reply(_w, _sent, rawReply) {
-    const reply = rawReply as RenderReply;
-    if (reply.op === 'render') {
-      if (reply.mode === 'nonzero' || reply.mode === 'empty' || reply.mode === 'writeFail' || reply.mode === 'execFail' || reply.mode === 'readFail' || reply.mode === 'abortBefore') {
-        assert(!reply.ok, 'faulted-or-aborted-render-must-reject');
-      }
-      if (reply.ok) {
-        expect(reply.outputId, 'render-output-matches-id').toEqual(reply.expectedId);
-      }
+  reply(w, _sent, rawReply) {
+    if (w.state.lastStep !== w.step) {
+      w.state.lastStep = w.step;
+      w.state.roundSawLoadFail = false;
     }
-    if (reply.op === 'decodes' && reply.mode === 'abortBefore') {
-      assert(!reply.ok, 'aborted-decodes-must-reject');
+    const reply = rawReply as RenderReply;
+    if (reply.op === 'armLoadFail') {
+      if (!w.state.loaded) w.state.loadFailArmed = true;
+      return;
+    }
+    const expectLoadFail = !w.state.loaded && (w.state.loadFailArmed || w.state.roundSawLoadFail);
+    if (expectLoadFail) {
+      assert(!reply.ok && reply.loadFailed, 'armed-load-failure-rejects-awaiters');
+      w.state.loadFailArmed = false;
+      w.state.roundSawLoadFail = true;
+      return;
+    }
+    w.state.loaded = true;
+    if (reply.op === 'prepare') {
+      assert(reply.ok, 'fault-free-prepare-must-succeed');
+      return;
+    }
+    if (reply.op === 'decodes') {
+      if (reply.mode === 'abortBefore') {
+        assert(!reply.ok && reply.errorName === 'AbortError', 'aborted-decodes-must-reject');
+      } else {
+        assert(reply.ok, 'decodes-must-resolve');
+        expect(reply.decoded, 'decodes-boolean-matches-exit-code').toEqual(reply.mode === 'ok');
+      }
+      return;
+    }
+    if (reply.mode === 'ok') {
+      assert(reply.ok, 'fault-free-render-must-succeed');
+      expect(reply.outputId, 'render-output-matches-id').toEqual(reply.expectedId);
+    } else if (reply.mode === 'abortWrite') {
+      assert(!reply.ok && reply.errorName === 'AbortError', 'mid-write-abort-must-reject');
+      expect(reply.reachedStage, 'mid-write-abort-reached-writeFile').toEqual('write');
+    } else if (reply.mode === 'abortExec') {
+      assert(!reply.ok && reply.errorName === 'AbortError', 'mid-exec-abort-must-reject');
+      expect(reply.reachedStage, 'mid-exec-abort-reached-exec').toEqual('exec');
+    } else if (reply.mode === 'abortBefore') {
+      assert(!reply.ok && reply.errorName === 'AbortError', 'pre-aborted-render-must-reject');
+    } else {
+      assert(!reply.ok, 'faulted-render-must-reject');
     }
   },
   check(w) {
     const snap = w.snapshots.renderer;
     expect(snap.memfsFiles, 'memfs-must-have-zero-leaked-files').toEqual([]);
     assert(snap.loadSuccesses <= 1, 'ffmpeg-load-succeeds-at-most-once');
+    expect(snap.loadSuccesses === 1, 'renderer-loaded-state-matches-model').toEqual(w.state.loaded);
   },
 });
-
-// ---------------------------------------------------------------------------
-// 3. Decoded frames lifecycle & abort/truncation invariants
-// ---------------------------------------------------------------------------
 
 type DecodeAction = {
   op: 'decode';
   frameCount: number;
   durationUs: number;
-  abortMode: 'none' | 'before' | 'mid';
+  abortMode: 'none' | 'before' | 'mid' | 'lateBlob';
   drawFail: boolean;
   supported: boolean;
 };
@@ -424,8 +538,10 @@ type DecodeAction = {
 interface DecodeSnapshot {
   openDecoders: number;
   openFrames: number;
+  lastAction: DecodeAction | null;
   lastResult: {
     threw: boolean;
+    errorName: string | null;
     aborted: boolean;
     returnedNull: boolean;
     frameCount: number;
@@ -438,6 +554,7 @@ interface DecodeSnapshot {
 class DecodeHost {
   openDecoders = 0;
   openFrames = 0;
+  lastAction: DecodeAction | null = null;
   lastResult: DecodeSnapshot['lastResult'] = null;
   readonly plant: boolean;
 
@@ -446,14 +563,15 @@ class DecodeHost {
   }
 
   async run(action: DecodeAction): Promise<DecodeSnapshot> {
+    this.lastAction = action;
     const host = this;
     const ac = new AbortController();
     if (action.abortMode === 'before') {
       ac.abort(new DOMException('already aborted', 'AbortError'));
     }
 
-    const origDecoder = (globalThis as Record<string, unknown>).ImageDecoder;
-    const origCanvas = (globalThis as Record<string, unknown>).OffscreenCanvas;
+    const origDecoder: unknown = Reflect.get(globalThis, 'ImageDecoder');
+    const origCanvas: unknown = Reflect.get(globalThis, 'OffscreenCanvas');
 
     class FakeImageDecoder {
       readonly tracks = {
@@ -504,6 +622,8 @@ class DecodeHost {
       }
     }
 
+    let converted = 0;
+    const capped = Math.min(action.frameCount, MAX_DECODED_FRAMES);
     class FakeOffscreenCanvas {
       getContext() {
         return {
@@ -516,21 +636,32 @@ class DecodeHost {
         };
       }
       async convertToBlob() {
-        return new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+        converted += 1;
+        const isLast = converted === capped;
+        return {
+          async arrayBuffer() {
+            if (action.abortMode === 'lateBlob' && isLast) {
+              ac.abort(new DOMException('late blob abort', 'AbortError'));
+            }
+            return new Uint8Array([137, 80, 78, 71]).buffer;
+          },
+        };
       }
     }
 
-    (globalThis as Record<string, unknown>).ImageDecoder = FakeImageDecoder;
-    (globalThis as Record<string, unknown>).OffscreenCanvas = FakeOffscreenCanvas;
+    Reflect.set(globalThis, 'ImageDecoder', FakeImageDecoder);
+    Reflect.set(globalThis, 'OffscreenCanvas', FakeOffscreenCanvas);
 
     try {
       const file = new File([new Uint8Array([1, 2, 3])], 'anim.webp', { type: 'image/webp' });
       let threw = false;
+      let errorName: string | null = null;
       let decoded = null;
       try {
         decoded = await decodeAnimationFrames(file, ac.signal);
-      } catch {
+      } catch (err) {
         threw = true;
+        errorName = err instanceof Error ? err.name : 'Error';
       }
       let seqValid = true;
       if (decoded) {
@@ -540,6 +671,7 @@ class DecodeHost {
       }
       this.lastResult = {
         threw,
+        errorName,
         aborted: ac.signal.aborted,
         returnedNull: decoded === null,
         frameCount: decoded?.frames.length ?? 0,
@@ -549,8 +681,8 @@ class DecodeHost {
       };
       return this.snapshot();
     } finally {
-      (globalThis as Record<string, unknown>).ImageDecoder = origDecoder;
-      (globalThis as Record<string, unknown>).OffscreenCanvas = origCanvas;
+      Reflect.set(globalThis, 'ImageDecoder', origDecoder);
+      Reflect.set(globalThis, 'OffscreenCanvas', origCanvas);
     }
   }
 
@@ -558,6 +690,7 @@ class DecodeHost {
     return {
       openDecoders: this.openDecoders,
       openFrames: this.openFrames,
+      lastAction: this.lastAction,
       lastResult: this.lastResult,
     };
   }
@@ -575,17 +708,25 @@ const decodeHost = host<DecodeHost, DecodeAction, DecodeSnapshot, DecodeSnapshot
   },
 });
 
-export const decodedFramesSuite = test<DecodeAction, { runs: number }, { decoder: typeof decodeHost }>({
+export const decodedFramesSuite = test<DecodeAction, undefined, { decoder: typeof decodeHost }>({
   id: 'gifstudio-decoded-frames',
   bug: 'leak-video-frame',
   maxSteps: 12,
   hosts: { decoder: decodeHost },
-  state: () => ({ runs: 0 }),
   choices(): Choice<DecodeAction>[] {
     const out: Choice<DecodeAction>[] = [];
     for (const frameCount of [0, 1, 3, MAX_DECODED_FRAMES + 5]) {
-      for (const abortMode of ['none', 'before', 'mid'] as const) {
-        out.push(choice<DecodeAction>({ op: 'decode', frameCount, durationUs: 50_000, abortMode, drawFail: false, supported: true }));
+      for (const abortMode of ['none', 'before', 'mid', 'lateBlob'] as const) {
+        out.push(
+          choice<DecodeAction>({
+            op: 'decode',
+            frameCount,
+            durationUs: 50_000,
+            abortMode,
+            drawFail: false,
+            supported: true,
+          }),
+        );
       }
     }
     out.push(choice<DecodeAction>({ op: 'decode', frameCount: 2, durationUs: 0, abortMode: 'none', drawFail: false, supported: true }));
@@ -601,18 +742,32 @@ export const decodedFramesSuite = test<DecodeAction, { runs: number }, { decoder
     const snap = w.snapshots.decoder;
     expect(snap.openDecoders, 'image-decoder-always-closed').toEqual(0);
     expect(snap.openFrames, 'video-frames-always-closed').toEqual(0);
+    const act = snap.lastAction;
     const res = snap.lastResult;
-    if (!res) return;
-    if (res.aborted) {
-      assert(res.threw, 'aborted-decode-must-reject');
+    if (!act || !res) return;
+
+    const shouldAbort =
+      act.abortMode === 'before' ||
+      (act.supported &&
+        act.frameCount > 0 &&
+        !act.drawFail &&
+        ((act.abortMode === 'mid' && act.frameCount >= 2) || act.abortMode === 'lateBlob'));
+
+    if (shouldAbort) {
+      assert(res.aborted && res.threw && res.errorName === 'AbortError', 'aborted-decode-must-reject');
+      return;
     }
-    if (!res.threw && !res.returnedNull) {
-      assert(res.frameCount <= MAX_DECODED_FRAMES, 'frame-count-capped');
-      assert(res.totalFrames >= res.frameCount, 'total-frames-covers-decoded');
-      assert(res.minDurationMs >= 20, 'duration-at-least-20ms');
-      assert(res.seqValid, 'frame-sequence-input-valid');
+
+    assert(!res.threw, 'non-aborted-decode-must-not-reject');
+    if (!act.supported || act.frameCount === 0 || act.drawFail) {
+      assert(res.returnedNull, 'unsupported-empty-or-failed-decode-returns-null');
+      return;
     }
+
+    assert(!res.returnedNull, 'valid-supported-decode-must-succeed');
+    expect(res.frameCount, 'decoded-frame-count-matches-cap').toEqual(Math.min(act.frameCount, MAX_DECODED_FRAMES));
+    expect(res.totalFrames, 'total-frames-preserves-source-count').toEqual(act.frameCount);
+    assert(res.minDurationMs >= MIN_DURATION_MS, 'duration-at-least-min-duration-ms');
+    assert(res.seqValid, 'frame-sequence-input-valid');
   },
 });
-
-export default [boxGeometrySuite, gifRendererSuite, decodedFramesSuite];
