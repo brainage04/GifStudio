@@ -57,33 +57,31 @@ export const gaussianBlur = (src: Float32Array, width: number, height: number, s
     kernel[i] = (kernel[i] ?? 0) / total;
   }
 
-  const rows = new Float32Array(width * height);
-  for (let y = 0; y < height; y += 1) {
-    const line = y * width;
-    for (let x = 0; x < width; x += 1) {
-      let sum = 0;
-      for (let k = 0; k < size; k += 1) {
-        sum += (src[line + reflect101(x + k - radius, width)] ?? 0) * (kernel[k] ?? 0);
+  const line = new Float32Array(Math.max(width, height) + 2 * radius);
+  const blurAndTranspose = (input: Float32Array, columns: number, rows: number) => {
+    const output = new Float32Array(columns * rows);
+    for (let start = 0; start < output.length; start += columns) {
+      const y = start / columns;
+      for (let x = -radius; x < columns + radius; x += 1) {
+        line[x + radius] = input[start + reflect101(x, columns)] ?? 0;
       }
-      rows[line + x] = sum;
+      for (let x = 0; x < columns; x += 1) {
+        let sum = 0;
+        for (let k = 0; k < size; k += 1) {
+          sum += (line[x + k] ?? 0) * (kernel[k] ?? 0);
+        }
+        output[x * rows + y] = sum;
+      }
     }
-  }
+    return output;
+  };
 
-  const out = new Float32Array(width * height);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let sum = 0;
-      for (let k = 0; k < size; k += 1) {
-        sum += (rows[reflect101(y + k - radius, height) * width + x] ?? 0) * (kernel[k] ?? 0);
-      }
-      out[y * width + x] = sum;
-    }
-  }
-  return out;
+  const horizontal = blurAndTranspose(src, width, height);
+  return blurAndTranspose(horizontal, height, width);
 };
 
 /** `field` grown by `margin` on every side, clipped to the frame, with the new area 0. */
-const grow = (field: Field, margin: number, frameWidth: number, frameHeight: number): Field => {
+const grow = (field: Field, margin: number, frameWidth: number, frameHeight: number) => {
   const x = Math.max(field.x - margin, 0);
   const y = Math.max(field.y - margin, 0);
   const width = Math.min(field.x + field.width + margin, frameWidth) - x;
@@ -132,7 +130,7 @@ export const dilateField = (field: Field, size: number, frameWidth: number, fram
  */
 export const blurField = (field: Field, sigma: number, frameWidth: number, frameHeight: number): Field => {
   const crop = grow(field, gaussianRadius(sigma) * 2, frameWidth, frameHeight);
-  return { ...crop, data: gaussianBlur(Float32Array.from(crop.data), crop.width, crop.height, sigma) };
+  return { ...crop, data: gaussianBlur(crop.data, crop.width, crop.height, sigma) };
 };
 
 /** Source pixels and weights for each output index along one axis, flattened. */
@@ -147,7 +145,7 @@ const areaTaps = (sourceSize: number, outSize: number, shrinking: boolean): Axis
   const taps: AxisTaps = { index: [], weight: [], offsets: [0] };
   const push = (source: number, weight: number) => {
     taps.index.push(source);
-    taps.weight.push(weight);
+    taps.weight.push(shrinking ? Math.fround(weight) : weight);
   };
 
   for (let d = 0; d < outSize; d += 1) {
@@ -220,15 +218,16 @@ export function resizeArea(
   // float32 maths when shrinking (resizeArea_<T, float>); the linear enlarge path stays in double.
   const round = shrinking ? Math.fround : (value: number) => value;
 
-  const rows = shrinking
-    ? new Float32Array(height * outWidth * channels)
-    : new Float64Array(height * outWidth * channels);
+  const stride = outWidth * channels;
+  const Accumulator = shrinking ? Float32Array : Float64Array;
+  const rows = new Accumulator(height * stride);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < outWidth; x += 1) {
-      for (let t = xTaps.offsets[x] ?? 0; t < (xTaps.offsets[x + 1] ?? 0); t += 1) {
+      const to = y * stride + x * channels;
+      const end = xTaps.offsets[x + 1] ?? 0;
+      for (let t = xTaps.offsets[x] ?? 0; t < end; t += 1) {
         const from = (y * width + (xTaps.index[t] ?? 0)) * channels;
-        const to = (y * outWidth + x) * channels;
-        const weight = round(xTaps.weight[t] ?? 0);
+        const weight = xTaps.weight[t] ?? 0;
         for (let c = 0; c < channels; c += 1) {
           rows[to + c] = (rows[to + c] ?? 0) + round((src[from + c] ?? 0) * weight);
         }
@@ -237,23 +236,21 @@ export function resizeArea(
   }
 
   const bytes = src instanceof Uint8Array;
-  const size = outWidth * outHeight * channels;
+  const size = stride * outHeight;
   const out = bytes ? new Uint8Array(size) : new Float32Array(size);
-  const sums = new Float64Array(channels);
+  const sums = new Accumulator(stride);
   for (let y = 0; y < outHeight; y += 1) {
-    for (let x = 0; x < outWidth; x += 1) {
-      sums.fill(0);
-      for (let t = yTaps.offsets[y] ?? 0; t < (yTaps.offsets[y + 1] ?? 0); t += 1) {
-        const from = ((yTaps.index[t] ?? 0) * outWidth + x) * channels;
-        const weight = round(yTaps.weight[t] ?? 0);
-        for (let c = 0; c < channels; c += 1) {
-          sums[c] = round((sums[c] ?? 0) + round((rows[from + c] ?? 0) * weight));
-        }
+    sums.fill(0);
+    for (let t = yTaps.offsets[y] ?? 0; t < (yTaps.offsets[y + 1] ?? 0); t += 1) {
+      const from = (yTaps.index[t] ?? 0) * stride;
+      const weight = yTaps.weight[t] ?? 0;
+      for (let i = 0; i < stride; i += 1) {
+        sums[i] = (sums[i] ?? 0) + round((rows[from + i] ?? 0) * weight);
       }
-      for (let c = 0; c < channels; c += 1) {
-        const sum = sums[c] ?? 0;
-        out[(y * outWidth + x) * channels + c] = bytes ? Math.min(255, Math.max(0, roundHalfEven(sum))) : sum;
-      }
+    }
+    for (let i = 0; i < stride; i += 1) {
+      const sum = sums[i] ?? 0;
+      out[y * stride + i] = bytes ? Math.min(255, Math.max(0, roundHalfEven(sum))) : sum;
     }
   }
   return out;
