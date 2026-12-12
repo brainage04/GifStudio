@@ -396,19 +396,14 @@ class MemfsRendererHost {
   }
 
   async runRound(actions: readonly RenderAction[]): Promise<RenderReply[]> {
-    const replies: RenderReply[] = [];
-    const concurrent: RenderAction[] = [];
-    for (const action of actions) {
-      if (action.op === 'armLoadFail') {
+    if (actions.some((action) => action.op === 'armLoadFail')) {
+      const replies: RenderReply[] = [];
+      for (const action of actions) {
         replies.push(await this.runOne(action));
-      } else {
-        concurrent.push(action);
       }
+      return replies;
     }
-    if (concurrent.length > 0) {
-      replies.push(...(await Promise.all(concurrent.map((a) => this.runOne(a)))));
-    }
-    return replies;
+    return Promise.all(actions.map((action) => this.runOne(action)));
   }
 
   snapshot(): RenderSnapshot {
@@ -472,12 +467,14 @@ export const gifRendererSuite = test<RenderAction, RendererModel, { renderer: ty
   act(w, action) {
     w.hosts.renderer.send(action);
   },
-  reply(w, _sent, rawReply) {
+  reply(w, sent, rawReply) {
     if (w.state.lastStep !== w.step) {
       w.state.lastStep = w.step;
       w.state.roundSawLoadFail = false;
     }
     const reply = rawReply as RenderReply;
+    const sentAction = (sent as { action: RenderAction }).action;
+    expect(reply.op, 'reply-op-matches-sent-action').toEqual(sentAction.op);
     if (reply.op === 'armLoadFail') {
       if (!w.state.loaded) w.state.loadFailArmed = true;
       return;

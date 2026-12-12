@@ -128,11 +128,8 @@ export const decodeAnimationFrames = async (file: File, signal?: AbortSignal): P
     } finally {
       frame?.image.close();
     }
-  } catch (error) {
+  } catch {
     signal?.throwIfAborted();
-    if (signal?.aborted) {
-      throw error;
-    }
     return null;
   } finally {
     decoder.close();
