@@ -26,7 +26,7 @@ The helper creates solid blue and orange PNG files in disposable pages. Load the
 
 ## Evidence
 
-Require exit zero and `Verified GifStudio` in the log. Inspect `placement.png` for both colors and `placement.aria` for X. Open `result.gif` and require orange inset from the left over blue. The helper checks the GIF signature.
+Require exit zero and `Verified GifStudio` in the log. Inspect `placement.png` and `placement.aria` for X. Open `result.gif` and check the orange overlay on blue. The helper decodes the file and requires the first orange pixel at X = 12 on the top row.
 
 ## Cleanup
 

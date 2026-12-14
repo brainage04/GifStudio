@@ -19,7 +19,6 @@ const out = 'verify-proof/';
 (async () => {
   const context = await chromium.launchPersistentContext('', {
     executablePath: process.env.CHROMIUM_PATH, headless: true, chromiumSandbox: true,
-    
   });
   try {
     const page = context.pages()[0];
@@ -49,9 +48,16 @@ const out = 'verify-proof/';
     await page.locator('#file-input').setInputFiles(await image('overlay.png','orange'));
     const download = page.getByRole('button', { name: 'Download GIF' });
     await page.waitForFunction(() => !document.querySelector('#download-button').disabled);
-    await page.locator('#x-input').fill('12');
+    const previous = await page.locator('#download-link').getAttribute('href');
+    const inset = 12;
+    await page.locator('#x-input').fill(String(inset));
     await page.locator('#x-input').blur();
-    assert.equal(await page.locator('#x-input').inputValue(), '12');
+    assert.equal(await page.locator('#x-input').inputValue(), String(inset));
+    await page.waitForFunction(old => {
+      const href = document.querySelector('#download-link').getAttribute('href');
+      return href && href !== old && !document.querySelector('#download-button').disabled;
+    }, previous);
+    await download.scrollIntoViewIfNeeded();
     await proof('placement');
     const pending = page.waitForEvent('download');
     await download.click();
@@ -59,7 +65,24 @@ const out = 'verify-proof/';
     await file.saveAs(out + 'result.gif');
     const data = fs.readFileSync(out + 'result.gif');
     assert.match(data.toString('ascii',0,6), /^GIF8[79]a$/);
-    console.log(file.suggestedFilename(), data.length);
+    const edge = await page.evaluate(async url => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const row = ctx.getImageData(0, 0, image.width, 1).data;
+      for (let x = 0; x < image.width; x++) {
+        const i = x * 4;
+        if (row[i] > row[i + 2]) return x;
+      }
+      return -1;
+    }, 'data:image/gif;base64,' + data.toString('base64'));
+    assert.equal(edge, inset);
+    console.log(file.suggestedFilename(), data.length, 'overlay starts at', edge);
     console.log('Verified GifStudio');
   } finally {
     await context.close();

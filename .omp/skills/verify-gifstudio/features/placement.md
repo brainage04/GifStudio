@@ -15,7 +15,7 @@ Edit **X** under overlay placement controls.
 
 Preconditions: Load both PNG files.
 
-- **Position.** Fill `#x-input` with `12`, blur it and read the value back. Compare the inset in the exported GIF.
+- **Position.** Fill `#x-input` with `12`, blur it and read the value back. Wait for the download link to change and the button to become enabled. Require `overlay starts at 12` from the decoded GIF.
 
 ## Gotchas
 
