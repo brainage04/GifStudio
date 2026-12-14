@@ -11,7 +11,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "test:ui": "npm --prefix tests/ui ci && npm --prefix tests/ui test"
   },
   "dependencies": {
     "@brainage04/astro-shell": "0.10.0",
