@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export ASTRO_TELEMETRY_DISABLED=1
+mkdir verify-proof
+sandbox=$(mktemp -d "$PWD/.verify.XXXXXX")
+trap 'rm -r -- "$sandbox"' EXIT
+npm install --prefix "$sandbox" --ignore-scripts --no-fund --no-audit playwright-core@1.66.0
+npm ci --no-fund --no-audit
+npm run build
+
+export CHROMIUM_PATH
+a=$(command -v chromium)
+CHROMIUM_PATH=$a
+node --input-type=commonjs - "$sandbox" <<'NODE'
+const { chromium } = require(process.argv[2] + '/node_modules/playwright-core');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const out = 'verify-proof/';
+(async () => {
+  const context = await chromium.launchPersistentContext('', {
+    executablePath: process.env.CHROMIUM_PATH, headless: true, chromiumSandbox: true,
+    
+  });
+  try {
+    const page = context.pages()[0];
+    page.setDefaultTimeout(10000);
+    const proof = async id => {
+      console.log(id, page.url());
+      fs.writeFileSync(out + id + '.aria', await page.locator('body').ariaSnapshot());
+      await page.screenshot({ path: out + id + '.png' });
+    };
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== 'http://127.0.0.1') return route.abort();
+      const path = 'dist' + url.pathname + (url.pathname.endsWith('/') ? 'index.html' : '');
+      return fs.existsSync(path) ? route.fulfill({ path }) : route.fulfill({ status: 404, path: 'dist/404.html' });
+    });
+    await page.goto('http://127.0.0.1/');
+    console.log('Loaded', await page.title());
+    const image = async (name, color) => {
+      const art = await context.newPage();
+      try {
+        await art.setViewportSize({ width: 240, height: 160 });
+        await art.setContent('<body style="background:' + color + '"></body>');
+        return { name, mimeType: 'image/png', buffer: await art.screenshot() };
+      } finally { await art.close(); }
+    };
+    await page.locator('#base-file-input').setInputFiles(await image('base.png','blue'));
+    await page.locator('#file-input').setInputFiles(await image('overlay.png','orange'));
+    const download = page.getByRole('button', { name: 'Download GIF' });
+    await page.waitForFunction(() => !document.querySelector('#download-button').disabled);
+    await page.locator('#x-input').fill('12');
+    await page.locator('#x-input').blur();
+    assert.equal(await page.locator('#x-input').inputValue(), '12');
+    await proof('placement');
+    const pending = page.waitForEvent('download');
+    await download.click();
+    const file = await pending;
+    await file.saveAs(out + 'result.gif');
+    const data = fs.readFileSync(out + 'result.gif');
+    assert.match(data.toString('ascii',0,6), /^GIF8[79]a$/);
+    console.log(file.suggestedFilename(), data.length);
+    console.log('Verified GifStudio');
+  } finally {
+    await context.close();
+  }
+})();
+NODE
