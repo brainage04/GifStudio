@@ -1,10 +1,12 @@
 import type { SiteConfig } from '@brainage04/astro-shell/config';
 
+const siteName = 'Gif Studio';
+
 export const siteConfig = {
-  siteName: 'GifStudio',
+  siteName,
   description: 'Browser-based GIF overlay renderer by brainage04.',
   navItems: [
-    { name: 'GifStudio', href: '/' },
+    { name: siteName, href: '/' },
     { name: 'WhoIsThisKid', href: '/who-is-this-kid/' },
     { name: 'Main site', href: 'https://brainage04.github.io/', external: true },
   ],

@@ -1,12 +1,13 @@
 ---
 import SiteLayout from '@brainage04/astro-shell/components/SiteLayout.astro';
 import GifStudioApp from '../components/GifStudioApp.astro';
+import { siteConfig } from '../site.config';
 
 const description =
   'Overlay a GIF or image on a base GIF or image, position it in the browser, and download the rendered GIF.';
 ---
 
 <SiteLayout description={description}>
-  <h1 class="sr-only">GifStudio</h1>
+  <h1 class="sr-only">{siteConfig.siteName}</h1>
   <GifStudioApp />
 </SiteLayout>
