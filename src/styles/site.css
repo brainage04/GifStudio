@@ -406,6 +406,7 @@ input[type='text'][aria-invalid='true'] {
 }
 
 input[type='checkbox'] {
+  margin: 0;
   accent-color: var(--accent-primary);
 }
 
