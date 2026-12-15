@@ -21,7 +21,9 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
           aria-label="Load base GIF or image from file or URL"
         >
           <label class="dropzone-prompt" for="base-file-input">
-            <span><strong>Drop or paste a GIF or image</strong>or click to choose a base animation or still.</span>
+            <span>
+              <strong>Drop or paste a GIF or image</strong>or click to choose a base animation or still.
+            </span>
             <input
               class="sr-only"
               id="base-file-input"
@@ -41,7 +43,9 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
                 placeholder="https://example.com/base.gif"
               />
             </label>
-            <button class="action-button" id="base-url-load-button" type="button">Load</button>
+            <button class="action-button" id="base-url-load-button" type="button">
+              Load
+            </button>
           </div>
         </div>
 
@@ -68,9 +72,9 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
           aria-label="Load overlay GIF or image from file or URL"
         >
           <label class="dropzone-prompt" for="file-input">
-            <span
-              ><strong>Drop or paste a GIF or image</strong>or click to choose a PNG, JPEG, GIF, or WebP overlay.</span
-            >
+            <span>
+              <strong>Drop or paste a GIF or image</strong>or click to choose a PNG, JPEG, GIF, or WebP overlay.
+            </span>
             <input
               class="sr-only"
               id="file-input"
@@ -90,16 +94,16 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
                 placeholder="https://example.com/overlay.png"
               />
             </label>
-            <button class="action-button" id="overlay-url-load-button" type="button">Load</button>
+            <button class="action-button" id="overlay-url-load-button" type="button">
+              Load
+            </button>
           </div>
         </div>
 
         <p class="selected-file" id="selected-file" aria-live="polite"></p>
         <div class="preview-frame overlay-preview" id="overlay-preview" hidden>
           <div class="crop-stage" id="overlay-crop-stage">
-            {
-              /* Shows the reader's own file from a blob: URL, which <Image> cannot process; the marker tells Astro's dev audit so. */
-            }
+            {/* Shows the reader's own file from a blob: URL, which <Image> cannot process; the marker tells Astro's dev audit so. */}
             <img
               id="overlay-preview-image"
               data-image-component="true"
@@ -174,8 +178,10 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
         id="download-button"
         type="button"
         aria-disabled="true"
-        disabled>Download GIF</button
+        disabled
       >
+        Download GIF
+      </button>
       <a id="download-link" hidden aria-hidden="true" tabindex="-1"></a>
     </div>
 

@@ -14,7 +14,7 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@brainage04/astro-shell": "0.10.0",
+    "@brainage04/astro-shell": "github:brainage04/AstroShell#dbcfe9777bb62c481945c5f9d9cee11c13131526",
     "@ffmpeg/core": "0.12.10",
     "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/util": "0.12.2",

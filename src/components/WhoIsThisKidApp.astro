@@ -27,7 +27,9 @@ const shapes = [
           aria-label="Load picture from file or URL"
         >
           <label class="dropzone-prompt" for="picture-file-input">
-            <span><strong>Drop or paste a picture</strong>or click to choose a PNG, JPEG, GIF, or WebP.</span>
+            <span>
+              <strong>Drop or paste a picture</strong>or click to choose a PNG, JPEG, GIF, or WebP.
+            </span>
             <input
               class="sr-only"
               id="picture-file-input"
@@ -47,16 +49,16 @@ const shapes = [
                 placeholder="https://example.com/picture.png"
               />
             </label>
-            <button class="action-button" id="picture-url-load-button" type="button">Load</button>
+            <button class="action-button" id="picture-url-load-button" type="button">
+              Load
+            </button>
           </div>
         </div>
 
         <p class="selected-file" id="picture-selected-file" aria-live="polite"></p>
         <div class="preview-frame overlay-preview">
           <div class="crop-stage" id="picture-crop-stage">
-            {
-              /* Shows the reader's own file from a blob: URL, which <Image> cannot process; the marker tells Astro's dev audit so. */
-            }
+            {/* Shows the reader's own file from a blob: URL, which <Image> cannot process; the marker tells Astro's dev audit so. */}
             <img
               id="picture-preview-image"
               data-image-component="true"
@@ -119,7 +121,9 @@ const shapes = [
           <label for="shape-select">
             Shape
             <select id="shape-select" aria-describedby="editor-hint">
-              {shapes.map((shape) => <option value={shape.value}>{shape.label}</option>)}
+              {shapes.map((shape) => (
+                <option value={shape.value}>{shape.label}</option>
+              ))}
             </select>
           </label>
         </div>
@@ -191,8 +195,10 @@ const shapes = [
         id="download-button"
         type="button"
         aria-disabled="true"
-        disabled>Download GIF</button
+        disabled
       >
+        Download GIF
+      </button>
       <a id="download-link" hidden aria-hidden="true" tabindex="-1"></a>
     </div>
 
@@ -200,8 +206,8 @@ const shapes = [
 
     <p class="credit">
       The clip is from IShowSpeed's livestream{' '}
-      <a href="https://www.youtube.com/watch?v=2yGZz3Z_p4E&t=2435s">irl stream in South Africa 🇿🇦 (New Years)</a>{' '}
-      on YouTube, 31 December 2025, at about 40:35, when he notices a kid riding in the back of his van.
+      <a href="https://www.youtube.com/watch?v=2yGZz3Z_p4E&t=2435s">irl stream in South Africa 🇿🇦 (New Years)</a> on
+      YouTube, 31 December 2025, at about 40:35, when he notices a kid riding in the back of his van.
     </p>
   </TerminalPanel>
 </div>
