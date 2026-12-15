@@ -6,7 +6,6 @@ html:root {
 /* The shell button is ~0.4px taller than --control-height; pin it so it lines up with the URL input. */
 .url-loader .action-button {
   height: var(--control-height);
-  padding-block: 0;
 }
 
 .studio-grid {
