@@ -42,6 +42,55 @@ describe('frameSequenceInput', () => {
     expect(input.script).toContain('duration 0.01');
     expect(input.outputArgs).toEqual(['-final_delay', '1']);
   });
+
+  it('rounds cumulative timing so constant-rate frames end at the right total duration', () => {
+    // 30 frames at 1000/30 ms: per-frame rounding gives 3cs each (900ms total, ~10% fast).
+    const frames = Array.from({ length: 30 }, (_, index) => ({
+      name: `frame-${index}.png`,
+      durationMs: 1000 / 30,
+    }));
+    const input = frameSequenceInput(frames);
+    const durations = [...input.script.matchAll(/duration ([\d.]+)/g)].map((match) => Number(match[1]) * 100);
+
+    expect(durations.slice(0, 6)).toEqual([3, 4, 3, 3, 4, 3]);
+    expect(durations.reduce((total, delay) => total + delay, 0)).toBe(100);
+    expect(input.outputArgs).toEqual(['-final_delay', String(durations.at(-1))]);
+  });
+
+  it('alternates 1cs and 2cs delays for 15ms frames instead of rounding every frame up', () => {
+    const frames = Array.from({ length: 4 }, (_, index) => ({ name: `frame-${index}.png`, durationMs: 15 }));
+    const input = frameSequenceInput(frames);
+    const durations = [...input.script.matchAll(/duration ([\d.]+)/g)].map((match) => Number(match[1]) * 100);
+
+    expect(durations).toEqual([2, 1, 2, 1]);
+    expect(input.outputArgs).toEqual(['-final_delay', '1']);
+  });
+
+  it('treats non-finite durations as the minimum delay instead of emitting NaN or Infinity', () => {
+    const input = frameSequenceInput([
+      { name: 'frame-0.png', durationMs: Number.NaN },
+      { name: 'frame-1.png', durationMs: Number.POSITIVE_INFINITY },
+      { name: 'frame-2.png', durationMs: 100 },
+    ]);
+
+    expect(input.script).not.toContain('NaN');
+    expect(input.script).not.toContain('Infinity');
+    const durations = [...input.script.matchAll(/duration ([\d.]+)/g)].map((match) => Number(match[1]) * 100);
+    expect(durations).toEqual([1, 1, 8]);
+    expect(input.outputArgs).toEqual(['-final_delay', '8']);
+  });
+
+  it('escapes single quotes in frame names for the ffconcat script', () => {
+    const input = frameSequenceInput([{ name: "a'b.png", durationMs: 100 }]);
+
+    // Unescaped, FFmpeg's concat demuxer reads this as the file `ab.png` and fails to open it.
+    expect(input.script).toContain(`file 'a'\\''b.png'`);
+  });
+
+  it('rejects frame names with newlines, which the line-based ffconcat script cannot represent', () => {
+    expect(() => frameSequenceInput([{ name: 'a.png\nduration 99', durationMs: 100 }])).toThrow(RangeError);
+    expect(() => frameSequenceInput([{ name: 'a.png\rduration 99', durationMs: 100 }])).toThrow(RangeError);
+  });
 });
 
 describe('decodeAnimationFrames', () => {

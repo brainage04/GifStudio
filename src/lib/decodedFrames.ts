@@ -13,12 +13,29 @@ const FALLBACK_DURATION_MS = 100;
 export const MIN_DURATION_MS = 20;
 
 export const frameSequenceInput = (frames: readonly { name: string; durationMs: number }[]) => {
-  const centiseconds = frames.map(({ durationMs }) => Math.max(Math.round(durationMs / 10), 1));
   const lines = ['ffconcat version 1.0'];
-  frames.forEach(({ name }, index) => {
+  const centiseconds: number[] = [];
+  let cumulativeMs = 0;
+  let allocatedCentiseconds = 0;
+  for (const { name, durationMs } of frames) {
+    if (/[\r\n]/.test(name)) {
+      throw new RangeError(`Frame name cannot contain a newline: ${name}`);
+    }
+    // Round the cumulative timestamp, not each frame, or constant-rate sources drift:
+    // 33.33ms frames would each become 3cs and play ~10% fast. Non-finite durations
+    // count as zero elapsed time and fall through to the 1cs minimum below.
+    cumulativeMs += Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+    const centisecondsForFrame = Math.max(Math.round(cumulativeMs / 10) - allocatedCentiseconds, 1);
+    allocatedCentiseconds += centisecondsForFrame;
+    centiseconds.push(centisecondsForFrame);
     // Concat image inputs default to 25 fps (40ms rounding), so force 100 fps to match GIF centiseconds.
-    lines.push(`file '${name}'`, 'option framerate 100', `duration ${((centiseconds[index] ?? 1) / 100).toFixed(2)}`);
-  });
+    // Close, escaped quote, reopen: the quoting the concat demuxer accepts for a literal '.
+    lines.push(
+      `file '${name.replaceAll("'", "'\\''")}'`,
+      'option framerate 100',
+      `duration ${(centisecondsForFrame / 100).toFixed(2)}`,
+    );
+  }
 
   return {
     script: `${lines.join('\n')}\n`,
