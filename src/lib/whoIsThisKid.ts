@@ -325,51 +325,12 @@ const pastePicture = (
   if (yStart >= yEnd || xStart >= xEnd) {
     return;
   }
-  // An extreme-aspect crop can make the sprite vastly larger than the frame, but only the
-  // visible rectangle is ever read. Past the sprite cache's single-sprite limit such a
-  // sprite would be allocated and re-resized whole on every frame, so resize just the
-  // visible slice of the picture there; smaller sprites keep the exact whole-sprite path.
-  const fullyVisible = xStart === x0 && yStart === y0 && xEnd === x0 + spriteWidth && yEnd === y0 + spriteHeight;
-  const spriteBytes = spriteWidth * spriteHeight * BYTES_PER_SPRITE_PIXEL;
-  let viewX = x0;
-  let viewY = y0;
-  let viewWidth = spriteWidth;
-  let sprite: Uint8Array;
-  let mask: Float32Array;
-  if (fullyVisible || spriteBytes <= MAX_SINGLE_SPRITE_BYTES) {
-    ({ sprite, mask } = spriteCache
-      ? spriteCache.get(picture, spriteWidth, spriteHeight)
-      : {
-          sprite: resizeArea(picture.rgb, picture.width, picture.height, 3, spriteWidth, spriteHeight),
-          mask: resizeArea(picture.mask, picture.width, picture.height, 1, spriteWidth, spriteHeight),
-        });
-  } else {
-    const srcX0 = Math.max(0, Math.min(picture.width - 1, Math.floor(((xStart - x0) * picture.width) / spriteWidth)));
-    const srcX1 = Math.max(srcX0 + 1, Math.min(picture.width, Math.ceil(((xEnd - x0) * picture.width) / spriteWidth)));
-    const srcY0 = Math.max(
-      0,
-      Math.min(picture.height - 1, Math.floor(((yStart - y0) * picture.height) / spriteHeight)),
-    );
-    const srcY1 = Math.max(
-      srcY0 + 1,
-      Math.min(picture.height, Math.ceil(((yEnd - y0) * picture.height) / spriteHeight)),
-    );
-    const srcWidth = srcX1 - srcX0;
-    const srcHeight = srcY1 - srcY0;
-    const croppedRgb = new Uint8Array(srcWidth * srcHeight * 3);
-    const croppedMask = new Float32Array(srcWidth * srcHeight);
-    for (let row = 0; row < srcHeight; row += 1) {
-      const rgbFrom = ((srcY0 + row) * picture.width + srcX0) * 3;
-      croppedRgb.set(picture.rgb.subarray(rgbFrom, rgbFrom + srcWidth * 3), row * srcWidth * 3);
-      const maskFrom = (srcY0 + row) * picture.width + srcX0;
-      croppedMask.set(picture.mask.subarray(maskFrom, maskFrom + srcWidth), row * srcWidth);
-    }
-    viewX = xStart;
-    viewY = yStart;
-    viewWidth = xEnd - xStart;
-    sprite = resizeArea(croppedRgb, srcWidth, srcHeight, 3, viewWidth, yEnd - yStart);
-    mask = resizeArea(croppedMask, srcWidth, srcHeight, 1, viewWidth, yEnd - yStart);
-  }
+  const { sprite, mask } = spriteCache
+    ? spriteCache.get(picture, spriteWidth, spriteHeight)
+    : {
+        sprite: resizeArea(picture.rgb, picture.width, picture.height, 3, spriteWidth, spriteHeight),
+        mask: resizeArea(picture.mask, picture.width, picture.height, 1, spriteWidth, spriteHeight),
+      };
 
   if (regrade) {
     const g0 = f32(regrade[0]?.[0] ?? 1);
@@ -379,7 +340,7 @@ const pastePicture = (
     const g2 = f32(regrade[2]?.[0] ?? 1);
     const o2 = f32(regrade[2]?.[1] ?? 0);
     for (let y = yStart; y < yEnd; y += 1) {
-      let i = (y - viewY) * viewWidth + (xStart - viewX);
+      let i = (y - y0) * spriteWidth + (xStart - x0);
       let sIdx = i * 3;
       let d = (y * width + xStart) * 3;
       for (let x = xStart; x < xEnd; x += 1, i += 1, sIdx += 3, d += 3) {
@@ -406,7 +367,7 @@ const pastePicture = (
   }
 
   for (let y = yStart; y < yEnd; y += 1) {
-    let i = (y - viewY) * viewWidth + (xStart - viewX);
+    let i = (y - y0) * spriteWidth + (xStart - x0);
     let sIdx = i * 3;
     let d = (y * width + xStart) * 3;
     for (let x = xStart; x < xEnd; x += 1, i += 1, sIdx += 3, d += 3) {
