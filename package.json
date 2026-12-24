@@ -11,10 +11,11 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "test:ui": "astro build && playwright test"
   },
   "dependencies": {
-    "@brainage04/astro-shell": "https://codeload.github.com/brainage04/AstroShell/tar.gz/2b65bfa5570defcf98779d76082e586202652e7d",
+    "@brainage04/astro-shell": "https://codeload.github.com/brainage04/AstroShell/tar.gz/f61cbbb2be3f1a5c0ee7b8440bbafab2dfdfbdd6",
     "@ffmpeg/core": "0.12.10",
     "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/util": "0.12.2",
@@ -22,6 +23,8 @@
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
+    "@brainage04/web-ui-checks": "https://codeload.github.com/brainage04/WebUiChecks/tar.gz/00d90ef2b2d55371b4702e3de2c5ce1e76990099",
+    "@playwright/test": "1.66.1",
     "astro": "7.5.2",
     "eslint": "10.17.0",
     "prettier": "3.10.3",
