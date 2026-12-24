@@ -33,7 +33,7 @@ npm run build
 CHROMIUM_PATH="$(command -v chromium)" npm run test:ui
 ```
 
-`test:ui` builds the site and runs [WebUiChecks](https://github.com/brainage04/WebUiChecks) on every page at eight sizes. It finds new pages by itself. Reports and pictures go to `test-results/`. CI runs it on every pull request.
+`test:ui` builds the site and runs [WebUiChecks](https://github.com/brainage04/WebUiChecks) on every page at eight sizes. It finds new pages by itself. Reports and pictures go to `test-results/`. CI runs it on every PR.
 
 ## WhoIsThisKid template
 
