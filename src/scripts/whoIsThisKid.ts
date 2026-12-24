@@ -366,7 +366,7 @@ const render = async () => {
   renderController = controller;
   const { signal } = controller;
   const id = ++renderSequence;
-  setStatus('Loading browser renderer...', controller);
+  setStatus('Loading the renderer...', controller);
   const progress = (message: string) => {
     if (statusOwner === controller) {
       setStatus(message, controller);
