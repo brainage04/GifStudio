@@ -15,7 +15,7 @@
     "test:ui": "astro build && playwright test"
   },
   "dependencies": {
-    "@brainage04/astro-shell": "https://codeload.github.com/brainage04/AstroShell/tar.gz/f02135026c0667086391f24f6ee83375dea78275",
+    "@brainage04/astro-shell": "https://codeload.github.com/brainage04/AstroShell/tar.gz/682ab1f44f656b8802a96b2e7d360812c03572c4",
     "@ffmpeg/core": "0.12.10",
     "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/util": "0.12.2",
@@ -23,7 +23,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
-    "@brainage04/web-ui-checks": "https://codeload.github.com/brainage04/WebUiChecks/tar.gz/2d43311f72530e0f6e0d590a92c6969e3c741b3d",
+    "@brainage04/web-ui-checks": "https://codeload.github.com/brainage04/WebUiChecks/tar.gz/fd0a65f0a9fbb9fa9caffbb514bfa3ae56c3dd2a",
     "@playwright/test": "1.66.1",
     "astro": "7.5.2",
     "eslint": "10.17.0",

@@ -273,7 +273,7 @@ const renderGif = async () => {
   const { signal } = controller;
   const requestId = ++renderSequence;
   resetResult();
-  setStatus('Loading the renderer...');
+  setStatus('Loading renderer...');
 
   try {
     await gifRenderer.prepare();
