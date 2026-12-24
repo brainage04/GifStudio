@@ -2,19 +2,36 @@ import { checkStaticSite } from '@brainage04/web-ui-checks/static-site';
 
 const PICTURE = 'public/pfp.webp';
 const RENDER_TIMEOUT_MS = 60_000;
-/** A chosen file shows its name and its own shape, which moves what is around and below it. */
-const newFile = ['main', '.studio-grid', '.studio-grid *', 'footer', 'footer *'];
+
+/** A chosen file shows its name and its own shape below its dropzone, which moves what comes after it. */
+const newFile = (dropzone: string, ...panelsBelow: string[]) => [
+  'main',
+  '.studio-grid',
+  '.studio-assets',
+  '.asset-panel',
+  `.panel-copy:has(> ${dropzone})`,
+  ...[`${dropzone} ~ *`, ...panelsBelow, '.editor-panel', 'footer'].flatMap((part) => [part, `${part} *`]),
+];
+const upload = (selector: string, expectedChanges: string[]) => ({
+  selector,
+  action: 'upload' as const,
+  value: PICTURE,
+  expectedChanges,
+});
 
 checkStaticSite({
-  // The message lies over the picture, and the picture's parts follow the numbers and the handles.
-  expectedChanges: ['#status', '.placement-stage *'],
+  expectedChanges: [
+    // The message lies over the picture.
+    '#status',
+    { controls: '.controls :is(input, select), #handles-toggle', changes: ['#stage-overlay', '#stage-overlay *'] },
+  ],
   interactions: {
     '/': [
-      { selector: '#base-file-input', action: 'upload', value: PICTURE, expectedChanges: newFile },
-      { selector: '#file-input', action: 'upload', value: PICTURE, expectedChanges: newFile },
+      upload('#base-file-input', newFile('#base-dropzone', '.asset-panel:has(#dropzone)')),
+      upload('#file-input', newFile('#dropzone')),
     ],
     '/who-is-this-kid/': [
-      { selector: '#picture-file-input', action: 'upload', value: PICTURE, expectedChanges: newFile },
+      upload('#picture-file-input', newFile('#picture-dropzone', '.asset-panel:has(#placement-stage)')),
     ],
   },
   setup: async (page) => {

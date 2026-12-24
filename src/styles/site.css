@@ -191,6 +191,7 @@ input[type='text'][aria-invalid='true'] {
 .status {
   position: absolute;
   inset: auto 0 0;
+  max-width: none;
   padding: 0.6rem;
   background: color-mix(in srgb, var(--background0) 92%, transparent);
   color: var(--foreground1);
