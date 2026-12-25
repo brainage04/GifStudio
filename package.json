@@ -15,14 +15,14 @@
   },
   "dependencies": {
     "@brainage04/astro-shell": "https://codeload.github.com/brainage04/AstroShell/tar.gz/2b65bfa5570defcf98779d76082e586202652e7d",
-    "@ffmpeg/core": "0.12.10",
-    "@ffmpeg/ffmpeg": "0.12.15",
-    "@ffmpeg/util": "0.12.2",
+    "@ffmpeg/core": "0.13.0",
+    "@ffmpeg/ffmpeg": "0.13.0",
+    "@ffmpeg/util": "0.13.0",
     "@webtui/css": "0.1.10"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
-    "astro": "7.5.2",
+    "astro": "7.5.3",
     "eslint": "10.17.0",
     "prettier": "3.10.3",
     "sharp": "0.35.6",
