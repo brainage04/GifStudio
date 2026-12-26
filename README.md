@@ -29,6 +29,12 @@ npm test
 npm run build
 ```
 
+```bash
+CHROMIUM_PATH="$(command -v chromium)" npm run test:ui
+```
+
+`test:ui` builds the site and runs [WebUiChecks](https://github.com/brainage04/WebUiChecks) on every page at eight sizes. It finds new pages by itself. Reports and pictures go to `test-results/`. CI runs it on every PR.
+
 ## WhoIsThisKid template
 
 The page pastes the picture and draws the word; everything that depends on neither is computed ahead of time by `tools/who-is-this-kid/build_template.py` from `public/assets/who-is-this-kid/who_is_this_kid.gif` and committed: the face track, the painted-out "KID", the end-of-clip colour regrade, what each caption frame measures, the editor's still frame, and `glyphs.json`, the caption font (Montserrat at weight 850) as FreeType loads it at the caption sizes. Before exporting a character the script checks that Pillow draws it exactly where the browser port (`src/lib/textLayer.ts`, a port of FreeType's rasteriser and Pillow's text placement and Lanczos reduce) will; characters that fail are left out, and the page refuses words containing them. Rerun it after changing the source GIF or the font:

@@ -181,22 +181,26 @@ input[type='text'][aria-invalid='true'] {
 
 .selected-file,
 .status {
-  min-height: 1.55em;
   margin: 0;
   color: var(--foreground2);
   font-size: 0.92rem;
   line-height: 1.4;
 }
 
-.selected-file:empty {
-  min-height: 0;
-}
-
+/* Laid over the picture's bottom edge, so a message that comes and goes moves nothing. */
 .status {
+  position: absolute;
+  inset: auto 0 0;
+  max-width: none;
+  padding: 0.6rem;
+  background: color-mix(in srgb, var(--background0) 92%, transparent);
   color: var(--foreground1);
+  text-wrap: balance;
+  pointer-events: none;
 }
 
 .preview-frame {
+  position: relative;
   display: grid;
   place-items: center;
   min-height: 9rem;
