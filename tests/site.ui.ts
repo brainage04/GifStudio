@@ -3,13 +3,14 @@ import { checkStaticSite } from '@brainage04/web-ui-checks/static-site';
 const PICTURE = 'public/pfp.webp';
 const RENDER_TIMEOUT_MS = 60_000;
 
-/** A chosen file shows its name and its own shape below its dropzone, which moves what comes after it. */
+/** A chosen file shows its name and its own shape below its dropzone, which moves what comes after it. Panels side by
+    side share a height. */
 const newFile = (dropzone: string, ...panelsBelow: string[]) => [
   'main',
   '.studio-grid',
   '.studio-assets',
   '.asset-panel',
-  `.panel-copy:has(> ${dropzone})`,
+  '.asset-panel > .panel-copy',
   ...[`${dropzone} ~ *`, ...panelsBelow, '.editor-panel', 'footer'].flatMap((part) => [part, `${part} *`]),
 ];
 const upload = (selector: string, expectedChanges: string[]) => ({
@@ -28,7 +29,7 @@ checkStaticSite({
   interactions: {
     '/': [
       upload('#base-file-input', newFile('#base-dropzone', '.asset-panel:has(#dropzone)')),
-      // Panels side by side share a height, and the base picture stays in the middle of its frame.
+      // The base picture stays in the middle of its frame, which takes up the spare height.
       upload('#file-input', [
         ...newFile('#dropzone'),
         '.preview-frame:has(> #base-preview-image)',
