@@ -28,7 +28,12 @@ checkStaticSite({
   interactions: {
     '/': [
       upload('#base-file-input', newFile('#base-dropzone', '.asset-panel:has(#dropzone)')),
-      upload('#file-input', newFile('#dropzone')),
+      // Panels side by side share a height, and the base picture stays in the middle of its frame.
+      upload('#file-input', [
+        ...newFile('#dropzone'),
+        '.preview-frame:has(> #base-preview-image)',
+        '#base-preview-image',
+      ]),
     ],
     '/who-is-this-kid/': [
       upload('#picture-file-input', newFile('#picture-dropzone', '.asset-panel:has(#placement-stage)')),
