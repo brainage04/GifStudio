@@ -1,7 +1,25 @@
 import { checkStaticSite } from '@brainage04/web-ui-checks/static-site';
+import { expect, test } from '@playwright/test';
 
 const PICTURE = 'public/pfp.webp';
 const RENDER_TIMEOUT_MS = 60_000;
+
+test('a single pixel remains editable without enlarging the exported rectangle', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const box = page.locator('#stage-overlay');
+  const target = page.getByRole('group', { name: /^Overlay placement\./ });
+  await expect(target).toBeVisible();
+  await page.locator('#width-input').fill('1');
+  await page.locator('#height-input').fill('1');
+  await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(2);
+  const bounds = await target.boundingBox();
+  expect(bounds?.width).toBeGreaterThanOrEqual(44);
+  expect(bounds?.height).toBeGreaterThanOrEqual(44);
+  await target.press('Shift+ArrowRight');
+  await expect(page.locator('#width-input')).toHaveValue('2');
+  await expect(page.locator('#height-input')).toHaveValue('1');
+});
 
 /** A chosen file shows its name and its own shape below its dropzone, which moves what comes after it. Panels side by
     side share a height. */

@@ -101,7 +101,7 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
         </div>
 
         <p class="selected-file" id="selected-file" aria-live="polite"></p>
-        <div class="preview-frame overlay-preview" id="overlay-preview" hidden>
+        <div class="preview-frame overlay-preview" id="overlay-preview">
           <div class="crop-stage" id="overlay-crop-stage">
             {/* Shows the reader's own file from a blob: URL, which <Image> cannot process; the marker tells Astro's dev audit so. */}
             <img
@@ -113,10 +113,20 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
               height="400"
               draggable="false"
             />
-            <div class="crop-box" id="overlay-crop-box" hidden></div>
+            <div class="crop-box" id="overlay-crop-box" hidden>
+              <div
+                class="box-target"
+                tabindex="0"
+                role="group"
+                aria-label="Overlay crop. Arrow keys move; Shift plus arrow keys resize."
+              ></div>
+            </div>
           </div>
         </div>
-        <p class="crop-hint">Hold shift to maintain aspect ratio</p>
+        <p class="crop-hint">
+          Hold shift while dragging to maintain aspect ratio. Arrow keys move a focused overlay or crop box; Shift plus
+          arrows resize it.
+        </p>
       </div>
     </TerminalPanel>
   </div>
@@ -133,6 +143,12 @@ const overlayMax = 400 * MAX_OVERLAY_SCALE;
           draggable="false"
         />
         <div class="stage-overlay" id="stage-overlay" hidden>
+          <div
+            class="box-target"
+            tabindex="0"
+            role="group"
+            aria-label="Overlay placement. Arrow keys move; Shift plus arrow keys resize."
+          ></div>
           <div class="box-clip">
             {/* Same blob: URL as the overlay preview above. */}
             <img

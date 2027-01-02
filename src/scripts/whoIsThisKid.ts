@@ -84,6 +84,7 @@ let pictureSize = { width: 0, height: 0 };
 let pictureCrop: Box = { x: 0, y: 0, width: 0, height: 0 };
 
 let statusOwner: AbortController | null = null;
+let shapeRequest = 0;
 
 const setStatus = (message: string, owner: AbortController | null = null) => {
   statusText.textContent = message;
@@ -241,6 +242,7 @@ const syncPlacement = () => {
 };
 
 const syncPreviewShape = async () => {
+  const request = ++shapeRequest;
   const file = pictureFile;
   const selected = pictureShapes.find((value) => value === shapeSelect.value) ?? 'auto';
   let shape: string = selected;
@@ -252,7 +254,7 @@ const syncPreviewShape = async () => {
       return;
     }
   }
-  if (file === pictureFile) {
+  if (request === shapeRequest && file === pictureFile) {
     stageOverlay.dataset.shape = shape;
   }
 };
@@ -483,8 +485,13 @@ const setPicture = (file: File, label?: string) => {
   cancelRender();
   disableDownload();
   pictureFile = file;
+  pictureSize = { width: 0, height: 0 };
+  pictureCrop = { x: 0, y: 0, width: 0, height: 0 };
+  cropBox.hidden = true;
+  syncPlacement();
   if (previewUrl) {
     URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
   }
   previewUrl = URL.createObjectURL(file);
   previewImage.src = previewUrl;
@@ -502,6 +509,7 @@ const handleFiles = (files: File[] | FileList | null) => {
     return;
   }
   if (!isSupportedImage(file)) {
+    supersede();
     setStatus('That file is not a GIF or image.');
     return;
   }
@@ -512,6 +520,7 @@ const handleFiles = (files: File[] | FileList | null) => {
 const loadFromUrl = async () => {
   const url = urlInput.value.trim();
   if (!url) {
+    supersede();
     setStatus('Enter a picture URL first.');
     return;
   }
@@ -557,7 +566,10 @@ const loadDefaultPicture = async () => {
   }
 };
 
-fileInput.addEventListener('change', () => handleFiles(fileInput.files));
+fileInput.addEventListener('change', () => {
+  handleFiles(fileInput.files);
+  fileInput.value = '';
+});
 bindDropzone(dropzone, handleFiles);
 document.addEventListener('paste', (event) => {
   const file = pastedImage(event);
@@ -577,6 +589,15 @@ urlInput.addEventListener('keydown', (event) => {
 });
 previewImage.addEventListener('error', () => {
   resetResult();
+  if (!pictureFile) {
+    setStatus('That picture could not be decoded by this browser.');
+    return;
+  }
+  pictureFile = null;
+  pictureSize = { width: 0, height: 0 };
+  pictureCrop = { x: 0, y: 0, width: 0, height: 0 };
+  cropBox.hidden = true;
+  syncPlacement();
   setStatus('That picture could not be decoded by this browser.');
 });
 previewImage.addEventListener('load', () => {

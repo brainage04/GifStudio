@@ -1,4 +1,11 @@
-import { resizeBox, resizeDirections, type Box, type ResizeDirection, type ResizeOptions } from '../lib/boxGeometry';
+import {
+  keyboardBoxEdit,
+  resizeBox,
+  resizeDirections,
+  type Box,
+  type ResizeDirection,
+  type ResizeOptions,
+} from '../lib/boxGeometry';
 
 export interface BoxEditorOptions {
   stage: HTMLElement;
@@ -25,8 +32,16 @@ type ActivePointer = {
 const isResizeDirection = (value: string | undefined): value is ResizeDirection =>
   resizeDirections.some((direction) => direction === value);
 
+// The exported rectangle can be a single source pixel. Only the interactive
+// layer grows; keep its extra area on the stage, including at the edges.
+const MIN_TARGET = 44;
+const targetOffset = (start: number, size: number, limit: number) =>
+  size >= MIN_TARGET ? 0 : Math.max(-start, Math.min((size - MIN_TARGET) / 2, limit - start - MIN_TARGET));
+
 export const createBoxEditor = (options: BoxEditorOptions) => {
   const { stage, element } = options;
+  const target = element.querySelector<HTMLElement>('.box-target')!;
+  target.style.minWidth = target.style.minHeight = `${MIN_TARGET}px`;
   for (const direction of resizeDirections) {
     const handle = document.createElement('div');
     handle.className = `resize-handle resize-handle-${direction}`;
@@ -35,7 +50,7 @@ export const createBoxEditor = (options: BoxEditorOptions) => {
     element.append(handle);
   }
 
-  const stageScale = () => stage.getBoundingClientRect().width / (options.space().width || 1);
+  const stageScale = (width = options.space().width) => stage.getBoundingClientRect().width / (width || 1);
   let active: ActivePointer | null = null;
   let pending: { clientX: number; clientY: number; shiftKey: boolean } | null = null;
   let frame = 0;
@@ -64,6 +79,7 @@ export const createBoxEditor = (options: BoxEditorOptions) => {
     }
     const direction = event.target.dataset.direction;
     event.preventDefault();
+    target.focus({ preventScroll: true });
     event.stopPropagation();
     active = {
       pointerId: event.pointerId,
@@ -103,13 +119,40 @@ export const createBoxEditor = (options: BoxEditorOptions) => {
   window.addEventListener('pointerup', end);
   window.addEventListener('pointercancel', end);
 
+  element.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (options.enabled && !options.enabled()) {
+      return;
+    }
+    const start = options.current();
+    const next = keyboardBoxEdit(start, event.key, event.shiftKey, options.move, options.resizeOptions(start, false));
+    if (!next) {
+      return;
+    }
+    event.preventDefault();
+    if (next.x === start.x && next.y === start.y && next.width === start.width && next.height === start.height) {
+      return;
+    }
+    options.onChange(next, false);
+    options.onChange(options.current(), true);
+  });
+
   return {
     layout: (box: Box) => {
-      const scale = active?.scale ?? stageScale();
-      element.style.left = `${box.x * scale}px`;
-      element.style.top = `${box.y * scale}px`;
-      element.style.width = `${box.width * scale}px`;
-      element.style.height = `${box.height * scale}px`;
+      const space = options.space();
+      const scale = active?.scale ?? stageScale(space.width);
+      const x = box.x * scale;
+      const y = box.y * scale;
+      const width = box.width * scale;
+      const height = box.height * scale;
+      element.style.left = `${x}px`;
+      element.style.top = `${y}px`;
+      element.style.width = `${width}px`;
+      element.style.height = `${height}px`;
+      target.style.left = `${targetOffset(x, width, space.width * scale)}px`;
+      target.style.top = `${targetOffset(y, height, space.height * scale)}px`;
     },
   };
 };
