@@ -69,7 +69,14 @@ const shapes = [
               loading="eager"
               draggable="false"
             />
-            <div class="crop-box" id="picture-crop-box" hidden></div>
+            <div class="crop-box" id="picture-crop-box" hidden>
+              <div
+                class="box-target"
+                tabindex="0"
+                role="group"
+                aria-label="Picture crop. Arrow keys move; Shift plus arrow keys resize."
+              ></div>
+            </div>
           </div>
         </div>
         <p class="crop-hint">Hold shift to maintain aspect ratio</p>
@@ -89,6 +96,12 @@ const shapes = [
               draggable="false"
             />
             <div class="stage-overlay" id="stage-overlay" data-aspect="locked" hidden>
+              <div
+                class="box-target"
+                tabindex="0"
+                role="group"
+                aria-label="Picture placement. Arrow keys move; Shift plus arrow keys resize."
+              ></div>
               <div class="box-clip">
                 {/* Same blob: URL as the crop preview above. */}
                 <img

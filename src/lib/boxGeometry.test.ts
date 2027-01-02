@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveBoxInside, resizeBox } from './boxGeometry';
+import { keyboardBoxEdit, moveBoxInside, resizeBox } from './boxGeometry';
 
 const limits = { minWidth: 10, minHeight: 10, maxWidth: 500, maxHeight: 500 };
 const start = { x: 100, y: 100, width: 100, height: 50 };
@@ -69,5 +69,52 @@ describe('moveBoxInside', () => {
       width: 100,
       height: 50,
     });
+  });
+});
+
+describe('keyboardBoxEdit', () => {
+  const space = { width: 300, height: 200 };
+  const move = (box: typeof start, dx: number, dy: number) => moveBoxInside(box, dx, dy, space);
+
+  it('moves by one pixel with the arrow keys', () => {
+    expect(keyboardBoxEdit(start, 'ArrowRight', false, move, { limits })).toEqual({ ...start, x: 101 });
+    expect(keyboardBoxEdit(start, 'ArrowUp', false, move, { limits })).toEqual({ ...start, y: 99 });
+  });
+
+  it('resizes from the right and bottom edges with shift held', () => {
+    expect(keyboardBoxEdit(start, 'ArrowRight', true, move, { limits })).toEqual({ ...start, width: 101 });
+    expect(keyboardBoxEdit(start, 'ArrowLeft', true, move, { limits })).toEqual({ ...start, width: 99 });
+    expect(keyboardBoxEdit(start, 'ArrowDown', true, move, { limits })).toEqual({ ...start, height: 51 });
+    expect(keyboardBoxEdit(start, 'ArrowUp', true, move, { limits })).toEqual({ ...start, height: 49 });
+  });
+
+  it('keeps an aspect-locked box proportional for either arrow axis', () => {
+    expect(keyboardBoxEdit(start, 'ArrowDown', true, move, { limits, aspect: start.width / start.height })).toEqual({
+      ...start,
+      width: 102,
+      height: 51,
+    });
+    expect(keyboardBoxEdit(start, 'ArrowUp', true, move, { limits, aspect: start.width / start.height })).toEqual({
+      ...start,
+      width: 98,
+      height: 49,
+    });
+  });
+
+  it('stops resizing at the limits and ignores unrelated keys', () => {
+    const atMinimum = { ...start, width: 10, height: 10 };
+    expect(keyboardBoxEdit(atMinimum, 'ArrowLeft', true, move, { limits })).toEqual(atMinimum);
+    expect(keyboardBoxEdit(atMinimum, 'ArrowUp', true, move, { limits })).toEqual(atMinimum);
+    expect(keyboardBoxEdit(start, 'Enter', false, move, { limits })).toBeNull();
+  });
+
+  it('stops an edge resize at the contained space boundary', () => {
+    const box = { x: 0, y: 0, width: 100, height: 100 };
+    const resized = keyboardBoxEdit(box, 'ArrowRight', true, (b, dx, dy) => moveBoxInside(b, dx, dy, space), {
+      limits,
+      contain: { width: 100, height: 100 },
+    });
+
+    expect(resized).toEqual(box);
   });
 });

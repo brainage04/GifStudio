@@ -138,6 +138,7 @@ html:root {
 
 input[type='url'],
 input[type='text'],
+input[type='number'],
 select {
   width: 100%;
   min-width: 0;
@@ -209,9 +210,14 @@ input[type='text'][aria-invalid='true'] {
   padding: 0.65rem;
 }
 
+.preview-frame[hidden] {
+  display: none;
+}
+
 .preview-frame img {
   display: block;
   max-width: 100%;
+  height: auto;
 }
 
 .overlay-preview {
@@ -249,6 +255,18 @@ input[type='text'][aria-invalid='true'] {
 
 .stage-overlay[hidden] {
   display: none;
+}
+
+.box-target {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+
+.box-target:focus-visible {
+  z-index: 1;
+  outline: 3px solid var(--accent-primary);
+  outline-offset: -3px;
 }
 
 /* The box shows only the crop of its image: a scaled, shifted image inside a clipping layer. */
@@ -304,12 +322,20 @@ input[type='text'][aria-invalid='true'] {
 
 .resize-handle {
   position: absolute;
+  z-index: 2;
   width: 0.9rem;
   height: 0.9rem;
   border: 1px solid var(--background0);
   background: var(--accent-primary);
   box-shadow: 0 0 0 1px var(--foreground0);
   touch-action: none;
+}
+
+/* Give touch pointers a larger hit target without changing the visible handle. */
+.resize-handle::after {
+  position: absolute;
+  inset: -0.35rem;
+  content: '';
 }
 
 .stage-overlay[data-resize-handles='hidden'] .resize-handle,

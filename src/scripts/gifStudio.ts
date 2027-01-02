@@ -2,7 +2,8 @@ import { fetchFile } from '@ffmpeg/util';
 import defaultBaseSrc from '../assets/base/woman_is_talking.gif?url';
 import { decodeAnimationFrames, frameSequenceInput } from '../lib/decodedFrames';
 import { moveBoxInside, type Box } from '../lib/boxGeometry';
-import { clampOverlayDimension, maxOverlayDimension, MIN_OVERLAY_DIMENSION } from '../lib/placement';
+import { normalizeOverlayPlacement, overlayRenderPlan } from '../lib/overlayRender';
+import { maxOverlayDimension, MIN_OVERLAY_DIMENSION } from '../lib/placement';
 import { createBoxEditor, showCrop } from './boxEditor';
 import {
   appBase,
@@ -69,6 +70,7 @@ let overlayNaturalHeight = 0;
 let overlayCrop: Box = { x: 0, y: 0, width: 0, height: 0 };
 let autoRenderTimer: number | null = null;
 let renderController: AbortController | null = null;
+let statusOwner: AbortController | null = null;
 let renderSequence = 0;
 const baseRequests: SourceRequests = {
   kind: 'base',
@@ -89,9 +91,10 @@ const overlayRequests: SourceRequests = {
 const { renderer: gifRenderer, resetLog, logDetail: ffmpegDetail } = createRenderer();
 const defaultBasePreviewSrc = basePreviewImage.getAttribute('src') ?? defaultBaseSrc;
 
-const setStatus = (message: string) => {
+const setStatus = (message: string, owner: AbortController | null = null) => {
   statusText.textContent = message;
   statusText.hidden = !message;
+  statusOwner = message ? owner : null;
 };
 
 const setSelectedFileText = (element: HTMLParagraphElement, text: string) => {
@@ -129,32 +132,25 @@ const placementValues = (): Placement => ({
 });
 
 const baseSize = () => ({
-  width: stageBase.naturalWidth || 400,
-  height: stageBase.naturalHeight || 218,
+  width: stageBase.naturalWidth || basePreviewImage.naturalWidth || 400,
+  height: stageBase.naturalHeight || basePreviewImage.naturalHeight || 218,
 });
-
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 const maxOverlayWidth = () => maxOverlayDimension(overlayCrop.width);
 const maxOverlayHeight = () => maxOverlayDimension(overlayCrop.height);
-
-const normalizePlacement = ({ x, y, width, height }: Placement): Placement => {
-  const size = baseSize();
-  const safeWidth = clampOverlayDimension(width, overlayCrop.width);
-  const safeHeight = clampOverlayDimension(height, overlayCrop.height);
-  const minVisibleX = Math.min(safeWidth, Math.max(20, size.width * 0.05));
-  const minVisibleY = Math.min(safeHeight, Math.max(20, size.height * 0.05));
-
-  return {
-    x: clamp(x || 0, minVisibleX - safeWidth, size.width - minVisibleX),
-    y: clamp(y || 0, minVisibleY - safeHeight, size.height - minVisibleY),
-    width: safeWidth,
-    height: safeHeight,
-  };
-};
+const normalizePlacement = (placement: Placement): Placement =>
+  normalizeOverlayPlacement(placement, baseSize(), overlayCrop);
+const overlayReady = () =>
+  Boolean(
+    overlayFile &&
+    overlayNaturalWidth > 0 &&
+    overlayNaturalHeight > 0 &&
+    overlayCrop.width > 0 &&
+    overlayCrop.height > 0,
+  );
 
 const syncPlacementPreview = () => {
-  if (!overlayFile || !overlayCrop.width || !overlayCrop.height) {
+  if (!overlayFile || !overlayNaturalWidth || !overlayCrop.width || !overlayCrop.height) {
     stageOverlay.hidden = true;
     return;
   }
@@ -175,17 +171,21 @@ const setOverlayFile = (file: File | null, label?: string) => {
   cancelRender();
   resetResult();
   overlayFile = file;
+  overlayNaturalWidth = 0;
+  overlayNaturalHeight = 0;
+  overlayCrop = { x: 0, y: 0, width: 0, height: 0 };
+  overlayCropBox.hidden = true;
+  stageOverlay.hidden = true;
+  if (overlayPreviewUrl) {
+    URL.revokeObjectURL(overlayPreviewUrl);
+    overlayPreviewUrl = null;
+  }
 
   if (!overlayFile) {
     setSelectedFileText(selectedFile, '');
     overlayPreview.hidden = true;
-    stageOverlay.hidden = true;
     setStatus('');
     return;
-  }
-
-  if (overlayPreviewUrl) {
-    URL.revokeObjectURL(overlayPreviewUrl);
   }
 
   overlayPreviewUrl = URL.createObjectURL(overlayFile);
@@ -262,10 +262,20 @@ const cancelRender = () => {
 };
 
 const renderGif = async () => {
-  if (!overlayFile) {
+  if (!overlayFile || !overlayReady()) {
     return;
   }
   const activeOverlayFile = overlayFile;
+  const plan = overlayRenderPlan({
+    base: baseSize(),
+    overlayNatural: { width: overlayNaturalWidth, height: overlayNaturalHeight },
+    overlayCrop,
+    placement: placementValues(),
+  });
+  if (!plan) {
+    return;
+  }
+  const { filterGraph } = plan;
 
   cancelRender();
   const controller = new AbortController();
@@ -273,33 +283,24 @@ const renderGif = async () => {
   const { signal } = controller;
   const requestId = ++renderSequence;
   resetResult();
-  setStatus('Loading renderer...');
+  setStatus('Loading renderer...', controller);
+  const progress = (message: string) => {
+    if (statusOwner === controller) {
+      setStatus(message, controller);
+    }
+  };
 
   try {
     await gifRenderer.prepare();
     signal.throwIfAborted();
 
-    setStatus('Rendering GIF in this browser...');
+    progress('Rendering GIF in this browser...');
     let activeBaseFile = baseFile;
     if (!activeBaseFile) {
       const response = await fetch(defaultBaseSrc, { signal });
       if (!response.ok) throw new Error('Default base GIF could not be loaded.');
       activeBaseFile = new File([await response.blob()], 'woman_is_talking.gif', { type: 'image/gif' });
     }
-
-    const placement = normalizePlacement(placementValues());
-    const [x, y, width, height] = [placement.x, placement.y, placement.width, placement.height].map(Math.round);
-    const [cropX, cropY, cropWidth, cropHeight] = [
-      overlayCrop.x,
-      overlayCrop.y,
-      overlayCrop.width,
-      overlayCrop.height,
-    ].map(Math.round);
-    const crop =
-      cropWidth === overlayNaturalWidth && cropHeight === overlayNaturalHeight
-        ? ''
-        : `crop=${cropWidth}:${cropHeight}:${cropX}:${cropY},`;
-    const filterGraph = `[1:v]${crop}scale=${width}:${height}[overlay];[0:v][overlay]overlay=${x}:${y},split[gif][palette_src];[palette_src]palettegen[palette];[gif][palette]paletteuse`;
     // FFmpeg transfers the input buffer to its worker, so re-read bytes per call.
     const overlaySource = async () => ({ name: activeOverlayFile.name, data: await fetchFile(activeOverlayFile) });
 
@@ -328,7 +329,7 @@ const renderGif = async () => {
       }
 
       signal.throwIfAborted();
-      setStatus('Converting this base animation for the browser renderer...');
+      progress('Converting this base animation for the browser renderer...');
       const frameName = (index: number) => `frame-${requestId}-${String(index).padStart(4, '0')}.png`;
       const sequence = frameSequenceInput(
         decoded.frames.map((frame, index) => ({ name: frameName(index), durationMs: frame.durationMs })),
@@ -363,10 +364,10 @@ const renderGif = async () => {
     const gifBytes = data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(data);
     const baseStem = activeBaseFile.name.replace(/\.[^.]+$/, '') || 'base';
     showResult(new Blob([gifBytes], { type: 'image/gif' }), `${baseStem}_overlay.gif`);
-    setStatus(notice);
+    progress(notice);
   } catch (error) {
-    if (!signal.aborted) {
-      setStatus(errorMessage(error, 'Render failed in this browser.'));
+    if (!signal.aborted && statusOwner === controller) {
+      setStatus(errorMessage(error, 'Render failed in this browser.'), controller);
     }
   } finally {
     if (renderController === controller) {
@@ -376,10 +377,11 @@ const renderGif = async () => {
 };
 
 function scheduleRender(delay = 250) {
-  if (!overlayFile) {
+  if (!overlayReady()) {
     return;
   }
-  cancelScheduledRender();
+  cancelRender();
+  resetResult();
   autoRenderTimer = window.setTimeout(() => {
     autoRenderTimer = null;
     renderGif();
@@ -393,6 +395,7 @@ const handleBaseFiles = (files: File[] | FileList | null) => {
   }
 
   if (!isSupportedImage(file)) {
+    supersede(baseRequests);
     setStatus('That base file is not a GIF or image.');
     return;
   }
@@ -413,6 +416,7 @@ const supersede = (requests: SourceRequests) => {
 const loadFromUrl = async (requests: SourceRequests, apply: (file: File) => void) => {
   const url = requests.input.value.trim();
   if (!url) {
+    supersede(requests);
     setStatus('Enter a GIF or image URL first.');
     return;
   }
@@ -455,6 +459,7 @@ const handleOverlayFiles = (files: File[] | FileList | null) => {
   }
 
   if (!isSupportedImage(file)) {
+    supersede(overlayRequests);
     setStatus('That file is not a GIF or image.');
     return;
   }
@@ -493,18 +498,27 @@ const loadDefaultOverlayImage = async () => {
     }
   } catch (error) {
     if (request === overlayRequests.latest) {
+      overlayPreview.hidden = true;
       setStatus(errorMessage(error, 'Default overlay image could not be loaded.'));
     }
   }
 };
 
-const updatePlacementInputs = (placement: Placement, options: { schedule?: boolean } = {}) => {
+const updatePlacementInputs = (
+  placement: Placement,
+  options: { schedule?: boolean; source?: HTMLInputElement } = {},
+) => {
   const shouldSchedule = options.schedule ?? true;
   const normalized = normalizePlacement(placement);
-  xInput.value = String(Math.round(normalized.x));
-  yInput.value = String(Math.round(normalized.y));
-  widthInput.value = String(Math.round(normalized.width));
-  heightInput.value = String(Math.round(normalized.height));
+  const write = (input: HTMLInputElement, value: number) => {
+    if (input !== options.source) {
+      input.value = String(Math.round(value));
+    }
+  };
+  write(xInput, normalized.x);
+  write(yInput, normalized.y);
+  write(widthInput, normalized.width);
+  write(heightInput, normalized.height);
   syncPlacementPreview();
   if (shouldSchedule) {
     scheduleRender();
@@ -518,8 +532,9 @@ const placementEditor = createBoxEditor({
   current: () => normalizePlacement(placementValues()),
   resizeOptions: (_start, shiftKey) => ({
     limits: {
-      minWidth: MIN_OVERLAY_DIMENSION,
-      minHeight: MIN_OVERLAY_DIMENSION,
+      // Placement, unlike source cropping, accepts one pixel in both number fields.
+      minWidth: 1,
+      minHeight: 1,
       maxWidth: maxOverlayWidth(),
       maxHeight: maxOverlayHeight(),
     },
@@ -533,7 +548,7 @@ const placementEditor = createBoxEditor({
       updatePlacementInputs(box, { schedule: false });
     }
   },
-  enabled: () => Boolean(overlayFile),
+  enabled: () => overlayReady(),
 });
 
 const overlayNaturalSize = () => ({ width: overlayNaturalWidth, height: overlayNaturalHeight });
@@ -555,7 +570,7 @@ const cropEditor = createBoxEditor({
   }),
   move: (start, dx, dy) => moveBoxInside(start, dx, dy, overlayNaturalSize()),
   onChange: (box, done) => setOverlayCrop(box, done),
-  enabled: () => Boolean(overlayFile && overlayNaturalWidth),
+  enabled: () => Boolean(overlayFile && overlayNaturalWidth > 0 && overlayNaturalHeight > 0),
 });
 
 function setOverlayCrop(crop: Box, done: boolean) {
@@ -567,21 +582,37 @@ function setOverlayCrop(crop: Box, done: boolean) {
   updatePlacementInputs({ ...placement, height: (placement.width * crop.height) / crop.width }, { schedule: done });
 }
 
-baseFileInput.addEventListener('change', () => handleBaseFiles(baseFileInput.files));
+baseFileInput.addEventListener('change', () => {
+  handleBaseFiles(baseFileInput.files);
+  baseFileInput.value = '';
+});
 downloadButton.addEventListener('click', () => {
   if (downloadLink.href) {
     downloadLink.click();
   }
 });
-basePreviewImage.addEventListener('error', () => {
-  setStatus('That base file could not be decoded by this browser.');
-});
-overlayPreviewImage.addEventListener('error', () => {
+const handleBaseDecodeError = () => {
+  setStatus(
+    baseFile ? 'That base file could not be decoded by this browser.' : 'The default base GIF could not be loaded.',
+  );
+};
+basePreviewImage.addEventListener('error', handleBaseDecodeError);
+stageBase.addEventListener('error', handleBaseDecodeError);
+const handleOverlayDecodeError = () => {
+  if (!overlayFile) {
+    return;
+  }
+  setOverlayFile(null);
   setStatus('That overlay file could not be decoded by this browser.');
-});
+};
+overlayPreviewImage.addEventListener('error', handleOverlayDecodeError);
+overlayImage.addEventListener('error', handleOverlayDecodeError);
 
 bindDropzone(baseDropzone, handleBaseFiles);
-fileInput.addEventListener('change', () => handleOverlayFiles(fileInput.files));
+fileInput.addEventListener('change', () => {
+  handleOverlayFiles(fileInput.files);
+  fileInput.value = '';
+});
 bindDropzone(dropzone, handleOverlayFiles);
 
 for (const zone of [baseDropzone, dropzone]) {
@@ -601,6 +632,11 @@ overlayUrlInput.addEventListener('keydown', (event) => {
   }
 });
 
+basePreviewImage.addEventListener('load', () => {
+  syncPlacementPreview();
+  queueImageLoadingSync();
+});
+
 stageBase.addEventListener('load', () => {
   syncPlacementPreview();
   if (overlayFile) {
@@ -610,6 +646,9 @@ stageBase.addEventListener('load', () => {
 });
 
 overlayImage.addEventListener('load', () => {
+  if (!overlayFile || !overlayImage.naturalWidth || !overlayImage.naturalHeight) {
+    return;
+  }
   overlayNaturalWidth = overlayImage.naturalWidth;
   overlayNaturalHeight = overlayImage.naturalHeight;
   overlayCrop = { x: 0, y: 0, width: overlayNaturalWidth, height: overlayNaturalHeight };
@@ -627,7 +666,8 @@ overlayImage.addEventListener('load', () => {
 overlayPreviewImage.addEventListener('load', () => cropEditor.layout(overlayCrop));
 
 for (const input of [xInput, yInput, widthInput, heightInput]) {
-  input.addEventListener('input', () => updatePlacementInputs(placementValues()));
+  input.addEventListener('input', () => updatePlacementInputs(placementValues(), { source: input }));
+  input.addEventListener('change', () => updatePlacementInputs(placementValues(), { schedule: false }));
 }
 
 window.addEventListener('resize', () => {

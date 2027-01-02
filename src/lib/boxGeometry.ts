@@ -78,3 +78,21 @@ export const moveBoxInside = (box: Box, dx: number, dy: number, space: { width: 
   x: clamp(box.x + dx, 0, Math.max(0, space.width - box.width)),
   y: clamp(box.y + dy, 0, Math.max(0, space.height - box.height)),
 });
+
+export const keyboardBoxEdit = (
+  start: Box,
+  key: string,
+  shiftKey: boolean,
+  move: (start: Box, dx: number, dy: number) => Box,
+  resizeOptions: ResizeOptions,
+): Box | null => {
+  const dx = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
+  const dy = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+  if (!dx && !dy) {
+    return null;
+  }
+  if (!shiftKey) {
+    return move(start, dx, dy);
+  }
+  return resizeBox(start, 'se', dx, dy, resizeOptions);
+};
